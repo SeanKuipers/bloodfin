@@ -7,8 +7,10 @@ test "snapshot helper predicates match raw flags" {
     assert !idle.is_eof()
     assert !idle.is_hwdec()
 
-    let live = Snapshot { active: 1u8, paused: 1u8, hwdec_active: 1u8, position_sec: 42.5, duration_sec: 120.0 }
+    let live = Snapshot { active: 1u8, paused: 1u8, hwdec_active: 1u8, position_sec: 42.5, duration_sec: 120.0, speed: 1.5, sub_delay: -0.25 }
     assert live.is_active()
     assert live.is_paused()
     assert live.is_hwdec()
+    assert live.speed == 1.5f32
+    assert live.sub_delay == -0.25f32
 }

@@ -120,9 +120,11 @@ priv fn parse_media_source(c: std.json.Cursor) -> MediaSource {
 
 priv fn parse_item_cursor(c: std.json.Cursor) -> MediaItem {
     let primary_tag = ""
+    let thumb_tag = ""
     let img_tags = try c.opt_field("ImageTags")
     if img_tags is .Ok(.Some(tags)) {
         primary_tag = opt_str_safe(tags, "Primary")
+        thumb_tag = opt_str_safe(tags, "Thumb")
     }
 
     let playback_pos = 0u64
@@ -186,8 +188,14 @@ priv fn parse_item_cursor(c: std.json.Cursor) -> MediaItem {
         parent_index: opt_u64_safe(c, "ParentIndexNumber")
         index_number: opt_u64_safe(c, "IndexNumber")
         primary_image_tag: primary_tag
+        primary_aspect_ratio: opt_f64_safe(c, "PrimaryImageAspectRatio") ?? 0.0
+        thumb_image_tag: thumb_tag
         backdrop_image_tag: first_array_str(c, "BackdropImageTags")
         series_primary_image_tag: opt_str_safe(c, "SeriesPrimaryImageTag")
+        parent_thumb_item_id: opt_str_safe(c, "ParentThumbItemId")
+        parent_thumb_image_tag: opt_str_safe(c, "ParentThumbImageTag")
+        parent_backdrop_item_id: opt_str_safe(c, "ParentBackdropItemId")
+        parent_backdrop_image_tag: first_array_str(c, "ParentBackdropImageTags")
         video_codec
         video_resolution: video_res
         audio_summary: audio_sum

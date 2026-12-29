@@ -78,3 +78,47 @@ test "parse_quick_connect and parse_media_segments decode cleanly" {
     assert segs[0].kind == .Intro
     assert segs[0].end_ticks == 900_000_000
 }
+
+test "portrait_image and landscape_image select proper Jellyfin artwork targets" {
+    let ep = MediaItem {
+        id: "ep1"
+        name: "Pilot"
+        kind: .Episode
+        series_id: "ser1"
+        primary_image_tag: "ep_still_16x9"
+        primary_aspect_ratio: 1.777
+        series_primary_image_tag: "ser_poster_2x3"
+        parent_thumb_item_id: "ser1"
+        parent_thumb_image_tag: "ser_thumb_16x9"
+    }
+    let ep_land = ep.landscape_image()
+    assert ep_land.item_id == "ep1"
+    assert ep_land.image_type == "Primary"
+    assert ep_land.tag == "ep_still_16x9"
+    assert ep_land.shape == .Landscape
+
+    let ep_port = ep.portrait_image()
+    assert ep_port.item_id == "ser1"
+    assert ep_port.image_type == "Primary"
+    assert ep_port.tag == "ser_poster_2x3"
+    assert ep_port.shape == .Portrait
+
+    let movie = MediaItem {
+        id: "mov1"
+        name: "Example"
+        kind: .Movie
+        primary_image_tag: "mov_poster"
+        primary_aspect_ratio: 0.666
+        thumb_image_tag: "mov_thumb"
+        backdrop_image_tag: "mov_bd"
+    }
+    let mov_land = movie.landscape_image()
+    assert mov_land.item_id == "mov1"
+    assert mov_land.image_type == "Thumb"
+    assert mov_land.tag == "mov_thumb"
+
+    let mov_port = movie.portrait_image()
+    assert mov_port.item_id == "mov1"
+    assert mov_port.image_type == "Primary"
+    assert mov_port.tag == "mov_poster"
+}

@@ -175,7 +175,7 @@ pub fn user_views_request(s: Session) -> RequestSpec {
 pub fn resume_request(s: Session, limit: u64) -> RequestSpec {
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Users/${s.user_id}/Items/Resume?Limit=${limit}&MediaTypes=Video&IncludeItemTypes=Movie,Episode&Fields=Overview,MediaSources,UserData&EnableImageTypes=Primary,Backdrop,Thumb"
+        url: "${s.server_url}/Users/${s.user_id}/Items/Resume?Limit=${limit}&MediaTypes=Video&IncludeItemTypes=Movie,Episode&Fields=Overview,MediaSources,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Backdrop,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -183,7 +183,7 @@ pub fn resume_request(s: Session, limit: u64) -> RequestSpec {
 pub fn next_up_request(s: Session, limit: u64) -> RequestSpec {
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Shows/NextUp?UserId=${s.user_id}&Limit=${limit}&Fields=Overview,MediaSources,UserData&EnableImageTypes=Primary,Backdrop,Thumb"
+        url: "${s.server_url}/Shows/NextUp?UserId=${s.user_id}&Limit=${limit}&Fields=Overview,MediaSources,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Backdrop,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -192,7 +192,7 @@ pub fn latest_request(s: Session, parent_id: str, limit: u64) -> RequestSpec {
     let parent_q = if parent_id.is_empty() { "" } else { "&ParentId=${url_encode(parent_id)}" }
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Users/${s.user_id}/Items/Latest?Limit=${limit}${parent_q}&IncludeItemTypes=Movie,Series&Fields=Overview,UserData&EnableImageTypes=Primary,Backdrop"
+        url: "${s.server_url}/Users/${s.user_id}/Items/Latest?Limit=${limit}${parent_q}&IncludeItemTypes=Movie,Series&Fields=Overview,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Backdrop,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -220,7 +220,7 @@ pub fn library_items_request(
     let parent_q = if parent_id.is_empty() { "" } else { "&ParentId=${url_encode(parent_id)}" }
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Users/${s.user_id}/Items?Recursive=true&IncludeItemTypes=${item_types}${parent_q}&SortBy=${sort_q}${filter_q}&StartIndex=${start_index}&Limit=${limit}&Fields=Overview,UserData,MediaSources&EnableImageTypes=Primary"
+        url: "${s.server_url}/Users/${s.user_id}/Items?Recursive=true&IncludeItemTypes=${item_types}${parent_q}&SortBy=${sort_q}${filter_q}&StartIndex=${start_index}&Limit=${limit}&Fields=Overview,UserData,MediaSources,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -229,7 +229,7 @@ pub fn search_request(s: Session, query: str, limit: u64) -> RequestSpec {
     let q = url_encode(query)
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Users/${s.user_id}/Items?SearchTerm=${q}&Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=${limit}&Fields=Overview,UserData&EnableImageTypes=Primary"
+        url: "${s.server_url}/Users/${s.user_id}/Items?SearchTerm=${q}&Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=${limit}&Fields=Overview,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -323,14 +323,19 @@ pub fn set_played_request(s: Session, item_id: str, played: bool) -> RequestSpec
     }
 }
 
-pub fn poster_request(s: Session, item_id: str, tag: str, max_width: u64) -> RequestSpec {
-    let tag_q = if tag.is_empty() { "" } else { "&tag=${url_encode(tag)}" }
+pub fn image_request(s: Session, img: ImageRef, fill_w: u64, fill_h: u64) -> RequestSpec {
+    let tag_q = if img.tag.is_empty() { "" } else { "&tag=${url_encode(img.tag)}" }
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Items/${url_encode(item_id)}/Images/Primary?fillWidth=${max_width}&quality=82${tag_q}"
+        url: "${s.server_url}/Items/${url_encode(img.item_id)}/Images/${img.image_type}?fillWidth=${fill_w}&fillHeight=${fill_h}&quality=84${tag_q}"
         auth_header: session_auth_header(s)
         max_bytes: 2_097_152
     }
+}
+
+pub fn poster_request(s: Session, item_id: str, tag: str, max_width: u64) -> RequestSpec {
+    let img = ImageRef { item_id: item_id.clone(), image_type: "Primary", tag: tag.clone(), shape: .Portrait }
+    image_request(s, img, max_width, (max_width * 3) / 2)
 }
 
 /// Build the stream URL for mpv, preferring DirectPlay and falling back to server transcoding URL.

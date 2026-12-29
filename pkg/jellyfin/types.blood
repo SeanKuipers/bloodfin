@@ -126,6 +126,32 @@ pub struct MediaSegment {
     pub end_ticks: u64 = 0
 }
 
+@derive(Copy, Eq, Show)
+pub enum ImageShape {
+    Portrait
+    Landscape
+}
+
+/// Resolved Jellyfin image target (`item_id`, `image_type`, `tag`, `shape`).
+pub struct ImageRef {
+    pub item_id: str = ""
+    pub image_type: str = ""
+    pub tag: str = ""
+    pub shape: ImageShape = .Portrait
+}
+
+pub fn ImageRef.is_empty(img: ImageRef) -> bool {
+    img.item_id.is_empty() || img.image_type.is_empty() || img.tag.is_empty()
+}
+
+pub fn ImageRef.cache_key(img: ImageRef) -> str {
+    let prefix = match img.shape {
+        .Portrait => "p"
+        .Landscape => "l"
+    }
+    "${prefix}:${img.image_type}:${img.item_id}:${img.tag}"
+}
+
 /// Core Jellyfin item DTO used for movies, series, seasons, and episodes.
 pub struct MediaItem {
     pub id: str = ""
@@ -147,8 +173,14 @@ pub struct MediaItem {
     pub parent_index: Option<u64> = .None
     pub index_number: Option<u64> = .None
     pub primary_image_tag: str = ""
+    pub primary_aspect_ratio: f64 = 0.0
+    pub thumb_image_tag: str = ""
     pub backdrop_image_tag: str = ""
     pub series_primary_image_tag: str = ""
+    pub parent_thumb_item_id: str = ""
+    pub parent_thumb_image_tag: str = ""
+    pub parent_backdrop_item_id: str = ""
+    pub parent_backdrop_image_tag: str = ""
     pub video_codec: str = ""
     pub video_resolution: str = ""
     pub audio_summary: str = ""
@@ -175,6 +207,9 @@ pub struct AppConfig {
     pub username: str = ""
     pub access_token: str = ""
     pub device_id: str = ""
+    pub video_quality: str = "720p"
+    pub preferred_audio_lang: str = ""
+    pub preferred_sub_lang: str = ""
 }
 
 /// Request descriptor built purely from Jellyfin endpoints.
@@ -344,24 +379,103 @@ pub fn format_rating(rating: f64) -> str {
     "${whole}.${frac}"
 }
 
-pub fn MediaItem.poster_target_id(item: MediaItem) -> str {
+/// Select the best portrait (2:3) Jellyfin image for library grids and detail posters.
+pub fn MediaItem.portrait_image(item: MediaItem) -> ImageRef {
+    // For episodes in portrait slots, prefer the parent series' 2:3 poster over a 16:9 episode still.
+    if item.kind == .Episode && !item.series_id.is_empty() && !item.series_primary_image_tag.is_empty() {
+        return ImageRef {
+            item_id: item.series_id.clone()
+            image_type: "Primary"
+            tag: item.series_primary_image_tag.clone()
+            shape: .Portrait
+        }
+    }
     if !item.primary_image_tag.is_empty() {
-        return item.id.clone()
+        return ImageRef {
+            item_id: item.id.clone()
+            image_type: "Primary"
+            tag: item.primary_image_tag.clone()
+            shape: .Portrait
+        }
     }
     if !item.series_id.is_empty() && !item.series_primary_image_tag.is_empty() {
-        return item.series_id.clone()
+        return ImageRef {
+            item_id: item.series_id.clone()
+            image_type: "Primary"
+            tag: item.series_primary_image_tag.clone()
+            shape: .Portrait
+        }
     }
-    item.id.clone()
+    ImageRef {}
+}
+
+/// Select the best landscape (16:9) Jellyfin image for Continue Watching, Next Up, and Episode art.
+pub fn MediaItem.landscape_image(item: MediaItem) -> ImageRef {
+    // 1. Item's own dedicated landscape Thumb (e.g. Movie landscape card with title treatment).
+    if !item.thumb_image_tag.is_empty() {
+        return ImageRef {
+            item_id: item.id.clone()
+            image_type: "Thumb"
+            tag: item.thumb_image_tag.clone()
+            shape: .Landscape
+        }
+    }
+    // 2. For episodes (or landscape-native items), use the episode's 16:9 Primary still.
+    if !item.primary_image_tag.is_empty() && (item.kind == .Episode || item.primary_aspect_ratio >= 1.2) {
+        return ImageRef {
+            item_id: item.id.clone()
+            image_type: "Primary"
+            tag: item.primary_image_tag.clone()
+            shape: .Landscape
+        }
+    }
+    // 3. Item's own Backdrop (Movies / Series 16:9 fanart).
+    if !item.backdrop_image_tag.is_empty() {
+        return ImageRef {
+            item_id: item.id.clone()
+            image_type: "Backdrop/0"
+            tag: item.backdrop_image_tag.clone()
+            shape: .Landscape
+        }
+    }
+    // 4. Parent series Thumb (16:9 show banner).
+    let pt_id = if !item.parent_thumb_item_id.is_empty() { item.parent_thumb_item_id.clone() } else { item.series_id.clone() }
+    if !pt_id.is_empty() && !item.parent_thumb_image_tag.is_empty() {
+        return ImageRef {
+            item_id: pt_id
+            image_type: "Thumb"
+            tag: item.parent_thumb_image_tag.clone()
+            shape: .Landscape
+        }
+    }
+    // 5. Parent series Backdrop (16:9 show fanart).
+    let pb_id = if !item.parent_backdrop_item_id.is_empty() { item.parent_backdrop_item_id.clone() } else { item.series_id.clone() }
+    if !pb_id.is_empty() && !item.parent_backdrop_image_tag.is_empty() {
+        return ImageRef {
+            item_id: pb_id
+            image_type: "Backdrop/0"
+            tag: item.parent_backdrop_image_tag.clone()
+            shape: .Landscape
+        }
+    }
+    // 6. Final fallback: Primary (server crops cleanly to 16:9 via fillWidth/fillHeight).
+    if !item.primary_image_tag.is_empty() {
+        return ImageRef {
+            item_id: item.id.clone()
+            image_type: "Primary"
+            tag: item.primary_image_tag.clone()
+            shape: .Landscape
+        }
+    }
+    ImageRef {}
+}
+
+pub fn MediaItem.poster_target_id(item: MediaItem) -> str {
+    item.portrait_image().item_id
 }
 
 pub fn MediaItem.poster_target_tag(item: MediaItem) -> str {
-    if !item.primary_image_tag.is_empty() {
-        return item.primary_image_tag.clone()
-    }
-    if !item.series_primary_image_tag.is_empty() {
-        return item.series_primary_image_tag.clone()
-    }
-    ""
+    item.portrait_image().tag
 }
 
 pub fn MediaItem.clone_item(item: MediaItem) -> MediaItem {
@@ -385,8 +499,14 @@ pub fn MediaItem.clone_item(item: MediaItem) -> MediaItem {
         parent_index: item.parent_index
         index_number: item.index_number
         primary_image_tag: item.primary_image_tag.clone()
+        primary_aspect_ratio: item.primary_aspect_ratio
+        thumb_image_tag: item.thumb_image_tag.clone()
         backdrop_image_tag: item.backdrop_image_tag.clone()
         series_primary_image_tag: item.series_primary_image_tag.clone()
+        parent_thumb_item_id: item.parent_thumb_item_id.clone()
+        parent_thumb_image_tag: item.parent_thumb_image_tag.clone()
+        parent_backdrop_item_id: item.parent_backdrop_item_id.clone()
+        parent_backdrop_image_tag: item.parent_backdrop_image_tag.clone()
         video_codec: item.video_codec.clone()
         video_resolution: item.video_resolution.clone()
         audio_summary: item.audio_summary.clone()

@@ -19,6 +19,35 @@ pub enum Screen {
     Player
 }
 
+@derive(Copy, Eq, Show)
+pub enum PlayerPopover {
+    None
+    Audio
+    Subtitles
+}
+
+pub struct TrackChoice {
+    pub stream_index: i64 = -1
+    pub mpv_id: i64 = -1
+    pub label: str = ""
+    pub short_label: str = ""
+    pub language: str = ""
+    pub is_external: bool = false
+    pub external_url: str = ""
+}
+
+pub fn TrackChoice.clone_track(t: TrackChoice) -> TrackChoice {
+    TrackChoice {
+        stream_index: t.stream_index
+        mpv_id: t.mpv_id
+        label: t.label.clone()
+        short_label: t.short_label.clone()
+        language: t.language.clone()
+        is_external: t.is_external
+        external_url: t.external_url.clone()
+    }
+}
+
 pub enum PendingKind {
     ServerPing
     Login
@@ -36,9 +65,17 @@ pub enum PendingKind {
     ItemDetail
     SeriesSeasons
     SeasonEpisodes { season_id: str }
-    PlaybackInfo { item_id: str, title: str, start_sec: f64 }
+    UpNextEpisodes { current_item_id: str }
+    PlaybackInfo {
+        item_id: str
+        title: str
+        start_sec: f64
+        is_episode: bool
+        series_id: str
+        season_id: str
+    }
     MediaSegments { item_id: str }
-    Poster { key: str, item_id: str, tag: str }
+    Poster { key: str, shape: jellyfin.ImageShape }
     FireAndForget
 }
 
@@ -46,8 +83,17 @@ pub struct NowPlaying {
     pub item_id: str = ""
     pub title: str = ""
     pub media_source_id: str = ""
+    pub is_episode: bool = false
+    pub series_id: str = ""
+    pub season_id: str = ""
     pub snapshot: player.Snapshot = player.Snapshot.idle()
     pub segments: Vec<jellyfin.MediaSegment> = []
+    pub audio_tracks: Vec<TrackChoice> = []
+    pub sub_tracks: Vec<TrackChoice> = []
+    pub active_audio_stream: i64 = -1
+    pub active_sub_stream: i64 = -1
+    pub next_episode: Option<jellyfin.MediaItem> = .None
+    pub up_next_dismissed: bool = false
     pub last_report_ns: u64 = 0
     pub was_paused: bool = false
 }
@@ -65,6 +111,95 @@ pub fn NowPlaying.active_intro_end_sec(np: NowPlaying) -> Option<f64> {
     .None
 }
 
+pub fn NowPlaying.up_next_countdown_sec(np: NowPlaying) -> Option<u64> {
+    if !np.snapshot.is_active() || np.up_next_dismissed {
+        return .None
+    }
+    let .Some(_) = np.next_episode else { return .None }
+    let dur = np.snapshot.duration_sec
+    let pos = np.snapshot.position_sec
+    if dur <= 30.0 {
+        return .None
+    }
+    let rem = if dur > pos { dur - pos } else { 0.0 }
+    let pos_ticks = jellyfin.seconds_to_ticks(pos)
+    for seg in np.segments {
+        if seg.kind == .Outro && pos_ticks >= seg.start_ticks && pos_ticks < seg.end_ticks {
+            return .Some(rem.to_u64())
+        }
+    }
+    if rem <= 15.0 {
+        return .Some(rem.to_u64())
+    }
+    .None
+}
+
+pub fn NowPlaying.audio_button_label(np: NowPlaying) -> str {
+    for tr in np.audio_tracks {
+        if np.active_audio_stream >= 0 && tr.stream_index == np.active_audio_stream {
+            return "AUD: ${tr.short_label}"
+        }
+    }
+    for tr in np.audio_tracks {
+        if np.snapshot.aid > 0 && tr.mpv_id == np.snapshot.aid.to_i64() {
+            return "AUD: ${tr.short_label}"
+        }
+    }
+    if np.snapshot.aid > 0 { "AUD #${np.snapshot.aid}" } else { "AUDIO" }
+}
+
+pub fn NowPlaying.sub_button_label(np: NowPlaying) -> str {
+    if np.active_sub_stream == 0 {
+        return "SUB: OFF"
+    }
+    for tr in np.sub_tracks {
+        if np.active_sub_stream > 0 && tr.stream_index == np.active_sub_stream {
+            return "SUB: ${tr.short_label}"
+        }
+    }
+    if np.snapshot.sid <= 0 {
+        return "SUB: OFF"
+    }
+    for tr in np.sub_tracks {
+        if !tr.is_external && tr.mpv_id == np.snapshot.sid.to_i64() {
+            return "SUB: ${tr.short_label}"
+        }
+    }
+    "SUB #${np.snapshot.sid}"
+}
+
+pub fn format_speed_label(speed: f64) -> str {
+    let pct = (speed * 100.0 + 0.5).to_u64()
+    if pct == 100u64 {
+        "1.0x"
+    } else if pct == 125u64 {
+        "1.25x"
+    } else if pct == 150u64 {
+        "1.5x"
+    } else if pct == 200u64 {
+        "2.0x"
+    } else {
+        let whole = pct / 100u64
+        let frac = (pct % 100u64) / 10u64
+        "${whole}.${frac}x"
+    }
+}
+
+pub fn format_sub_delay_label(delay_sec: f64) -> str {
+    let neg = delay_sec < -0.005
+    let mag = if neg { -delay_sec } else { delay_sec }
+    let centis = (mag * 100.0 + 0.5).to_u64()
+    if centis == 0u64 {
+        "0.00s"
+    } else {
+        let whole = centis / 100u64
+        let frac = centis % 100u64
+        let frac_s = if frac < 10u64 { "0${frac}" } else { "${frac}" }
+        let sign = if neg { "-" } else { "+" }
+        "${sign}${whole}.${frac_s}s"
+    }
+}
+
 pub enum Msg {
     // Login / Connect
     SetServerUrl { value: str }
@@ -75,10 +210,11 @@ pub enum Msg {
     CancelQuickConnect
     SignOut
 
-    // Navigation
+    // Navigation & global preferences
     SelectTab { tab: Tab }
     GoBack
     RefreshHome
+    ToggleVideoQuality
 
     // Library controls
     SetMoviesSort { sort: jellyfin.SortBy }
@@ -99,24 +235,45 @@ pub enum Msg {
     SelectSeason { index: u64 }
     SelectAudioStream { index: i64 }
     SelectSubtitleStream { index: i64 }
+    ToggleDetailAudioAll
+    ToggleDetailSubsAll
     PlayCurrent { resume: bool }
-    PlayItemDirect { item_id: str, title: str, resume_ticks: u64 }
+    PlayItemDirect {
+        item_id: str
+        title: str
+        resume_ticks: u64
+        is_episode: bool
+        series_id: str
+        season_id: str
+    }
     TogglePlayedCurrent
 
     // Player controls (in-app single-window cinema view)
     OpenPlayerView
     ExitPlayer
+    PlayerEscape
     PlayerHudWake
     PlayerHudLeave
     PlayerFullscreen
+    PlayerDoubleClick
     PlayerTogglePause
     PlayerSeekRel { delta_sec: f64 }
-    PlayerSeekRatio { ratio: f32 }
+    PlayerScrubStart { ratio: f32 }
+    PlayerScrubMove { ratio: f32 }
+    PlayerScrubEnd { ratio: f32 }
+    PlayerScrubLeave
     PlayerSkipIntro { end_sec: f64 }
-    PlayerCycleAudio
-    PlayerCycleSub
+    PlayerTogglePopover { popover: PlayerPopover }
+    PlayerClosePopover
+    PlayerPickAudio { stream_index: i64 }
+    PlayerPickSub { stream_index: i64 }
+    PlayerCycleSpeed
+    PlayerSubDelayRel { delta_sec: f64 }
+    PlayerSubDelayReset
     PlayerToggleMute
     PlayerVolumeRel { delta: f64 }
+    PlayerPlayNextEpisode
+    PlayerDismissUpNext
     PlayerStop
 
     // App lifecycle
@@ -136,6 +293,11 @@ pub struct AppState {
     pub status_line: str = ""
     pub error_line: str = ""
     pub busy: bool = false
+
+    // Persisted user preferences
+    pub video_1080p: bool = false
+    pub preferred_audio_lang: str = ""
+    pub preferred_sub_lang: str = ""
 
     // Quick Connect
     pub qc_active: bool = false
@@ -168,15 +330,19 @@ pub struct AppState {
     pub shows_sort: jellyfin.SortBy = .Recent
     pub shows_filter: jellyfin.LibraryFilter = .All
 
-    // Search
+    // Search (with 300ms debounced live search)
     pub search_query: str = ""
     pub search_items: Vec<jellyfin.MediaItem> = []
+    pub search_dirty: bool = false
+    pub search_last_edit_ns: u64 = 0
 
     // Detail view
     pub detail_item: Option<jellyfin.MediaItem> = .None
     pub detail_sources: Vec<jellyfin.MediaSource> = []
     pub selected_audio_idx: i64 = -1
     pub selected_sub_idx: i64 = -1
+    pub detail_show_all_audio: bool = false
+    pub detail_show_all_subs: bool = false
     pub detail_seasons: Vec<jellyfin.MediaItem> = []
     pub selected_season_ix: u64 = 0
     pub detail_episodes: Vec<jellyfin.MediaItem> = []
@@ -189,8 +355,14 @@ pub struct AppState {
     pub needs_clear_video: bool = false
     pub hud_visible: bool = true
     pub hud_last_active_ns: u64 = 0
+    pub hud_needs_wake: bool = false
+    pub player_popover: PlayerPopover = .None
+    pub scrub_hover_ratio: Option<f32> = .None
+    pub scrub_dragging: bool = false
+    pub toast_text: str = ""
+    pub toast_until_ns: u64 = 0
 
-    // GPU poster cache & async request routing
+    // GPU artwork cache & async request routing
     pub posters: PosterCache = PosterCache.new()
     pub pending: Map<u64, PendingKind> = Map.new()
     pub needs_poster_scan: bool = false
@@ -241,23 +413,38 @@ pub fn AppState.new_demo() -> AppState {
         video_resolution: "4K"
         audio_summary: "OPUS 5.1"
     })
-    s.next_up_items.push(jellyfin.MediaItem {
-        id: "e1"
-        name: "The Heist"
+    s.resume_items.push(jellyfin.MediaItem {
+        id: "e0"
+        name: "The Eye"
         kind: .Episode
         series_id: "s1"
         series_name: "Andor"
         parent_index: .Some(1)
         index_number: .Some(6)
         runtime_ticks: 31_800_000_000
+        playback_position_ticks: 19_400_000_000
         overview: "With cover from a spectacular local festival, the Aldhani mission reaches a point of no return."
         video_codec: "HEVC"
         video_resolution: "4K"
         audio_summary: "EAC3 5.1"
     })
     s.next_up_items.push(jellyfin.MediaItem {
+        id: "e1"
+        name: "Announcement"
+        kind: .Episode
+        series_id: "s1"
+        series_name: "Andor"
+        parent_index: .Some(1)
+        index_number: .Some(7)
+        runtime_ticks: 31_800_000_000
+        overview: "The repercussions of the Aldhani heist reach Coruscant as Cassian returns home."
+        video_codec: "HEVC"
+        video_resolution: "4K"
+        audio_summary: "EAC3 5.1"
+    })
+    s.next_up_items.push(jellyfin.MediaItem {
         id: "e2"
-        name: "Beyond the Aquila Rift"
+        name: "Woe's Hollow"
         kind: .Episode
         series_id: "s2"
         series_name: "Severance"
@@ -299,6 +486,28 @@ pub fn AppState.new_demo() -> AppState {
         production_year: .Some(2016)
         community_rating: .Some(7.9)
         runtime_ticks: 69_600_000_000
+        video_codec: "H264"
+        video_resolution: "1080P"
+        audio_summary: "AAC 5.1"
+    })
+    s.latest_movies.push(jellyfin.MediaItem {
+        id: "m6"
+        name: "Ex Machina"
+        kind: .Movie
+        production_year: .Some(2014)
+        community_rating: .Some(7.7)
+        runtime_ticks: 64_800_000_000
+        video_codec: "HEVC"
+        video_resolution: "4K"
+        audio_summary: "DTS 5.1"
+    })
+    s.latest_movies.push(jellyfin.MediaItem {
+        id: "m7"
+        name: "Children of Men"
+        kind: .Movie
+        production_year: .Some(2006)
+        community_rating: .Some(7.9)
+        runtime_ticks: 65_400_000_000
         video_codec: "H264"
         video_resolution: "1080P"
         audio_summary: "AAC 5.1"

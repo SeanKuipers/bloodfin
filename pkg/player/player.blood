@@ -1,8 +1,12 @@
 namespace player
 
-pub const VIDEO_WIDTH: u64 = 1280
-pub const VIDEO_HEIGHT: u64 = 720
-pub const VIDEO_FRAME_BYTES: u64 = 3_686_400
+pub const VIDEO_720_W: u32 = 1280u32
+pub const VIDEO_720_H: u32 = 720u32
+pub const VIDEO_720_BYTES: u64 = 3_686_400
+
+pub const VIDEO_1080_W: u32 = 1920u32
+pub const VIDEO_1080_H: u32 = 1080u32
+pub const VIDEO_1080_BYTES: u64 = 8_294_400
 
 @repr(C)
 @derive(Copy)
@@ -17,9 +21,12 @@ pub struct Snapshot {
     priv _pad2: u8 = 0
     pub position_sec: f64 = 0.0
     pub duration_sec: f64 = 0.0
-    pub volume: f64 = 100.0
-    pub aid: i64 = -1
-    pub sid: i64 = -1
+    pub volume: f32 = 100.0
+    pub speed: f32 = 1.0
+    pub sub_delay: f32 = 0.0
+    pub aid: i32 = -1
+    pub sid: i32 = -1
+    priv _pad3: i32 = 0
     pub frame_seq: u64 = 0
 }
 
@@ -50,7 +57,10 @@ extern service MpvSys {
         start_sec: f64,
         aid: i64,
         sid: i64,
+        render_w: u32,
+        render_h: u32,
     ) -> i32 = "bf_player_play"
+    fn set_resolution(handle: u64, req_w: u32, req_h: u32) = "bf_player_set_resolution"
     fn poll(handle: u64, mut out: Snapshot) = "bf_player_poll"
     fn copy_frame(
         handle: u64,
@@ -64,6 +74,11 @@ extern service MpvSys {
     fn seek_rel(handle: u64, delta_sec: f64) = "bf_player_seek_rel"
     fn cycle_audio(handle: u64) = "bf_player_cycle_audio"
     fn cycle_sub(handle: u64) = "bf_player_cycle_sub"
+    fn set_aid(handle: u64, aid: i64) = "bf_player_set_aid"
+    fn set_sid(handle: u64, sid: i64) = "bf_player_set_sid"
+    fn add_sub(handle: u64, url: [u8]) = "bf_player_add_sub"
+    fn set_speed(handle: u64, speed: f64) = "bf_player_set_speed"
+    fn set_sub_delay(handle: u64, delay_sec: f64) = "bf_player_set_sub_delay"
     fn toggle_mute(handle: u64) = "bf_player_toggle_mute"
     fn adjust_volume(handle: u64, delta: f64) = "bf_player_adjust_volume"
     fn show_osd(handle: u64, msg: [u8]) = "bf_player_show_osd"
@@ -85,6 +100,10 @@ pub struct LaunchOptions {
     pub aid: i64 = -1
     /// 1-based mpv subtitle track index, `0` for disabled, or `-1` for auto.
     pub sid: i64 = -1
+    /// Render target width (`1280` for 720p, `1920` for 1080p).
+    pub render_w: u32 = VIDEO_720_W
+    /// Render target height (`720` for 720p, `1080` for 1080p).
+    pub render_h: u32 = VIDEO_720_H
 }
 
 pub fn Player.open() -> Player needs { MpvSys } {
@@ -111,7 +130,13 @@ pub fn Player.play(p: Player, options: LaunchOptions) -> i32 needs { MpvSys } {
         options.start_sec,
         options.aid,
         options.sid,
+        options.render_w,
+        options.render_h,
     )
+}
+
+pub fn Player.set_resolution(p: Player, render_w: u32, render_h: u32) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.set_resolution(p.handle, render_w, render_h) }
 }
 
 pub fn Player.poll(p: Player) -> Snapshot needs { MpvSys } {
@@ -154,6 +179,26 @@ pub fn Player.cycle_audio(p: Player) needs { MpvSys } {
 
 pub fn Player.cycle_sub(p: Player) needs { MpvSys } {
     if p.handle != 0 { MpvSys.cycle_sub(p.handle) }
+}
+
+pub fn Player.set_aid(p: Player, aid: i64) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.set_aid(p.handle, aid) }
+}
+
+pub fn Player.set_sid(p: Player, sid: i64) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.set_sid(p.handle, sid) }
+}
+
+pub fn Player.add_sub(p: Player, url: str) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.add_sub(p.handle, std.bytes.of_str(url)) }
+}
+
+pub fn Player.set_speed(p: Player, speed: f64) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.set_speed(p.handle, speed) }
+}
+
+pub fn Player.set_sub_delay(p: Player, delay_sec: f64) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.set_sub_delay(p.handle, delay_sec) }
 }
 
 pub fn Player.toggle_mute(p: Player) needs { MpvSys } {

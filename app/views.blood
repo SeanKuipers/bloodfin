@@ -42,12 +42,33 @@ priv fn draw_badge(mut v: ui.View<Msg>, key: str, label: str) {
     }
 }
 
+priv fn calc_portrait_grid(vp_w: f32) -> (u64, f32) {
+    let usable = if vp_w > 480.0 { vp_w - 48.0 } else { 432.0 }
+    let raw = ((usable + 14.0) / 218.0).to_u64()
+    let cols = if raw < 2u64 { 2u64 } else if raw > 8u64 { 8u64 } else { raw }
+    let gap_total = (cols - 1u64).to_f32() * 14.0
+    let w = (usable - gap_total) / cols.to_f32()
+    let card_w = if w < 176.0 { 176.0 } else if w > 236.0 { 236.0 } else { w }
+    (cols, card_w)
+}
+
+priv fn calc_landscape_grid(vp_w: f32) -> (u64, f32) {
+    let usable = if vp_w > 480.0 { vp_w - 48.0 } else { 432.0 }
+    let raw = ((usable + 14.0) / 314.0).to_u64()
+    let cols = if raw < 1u64 { 1u64 } else if raw > 5u64 { 5u64 } else { raw }
+    let gap_total = (cols - 1u64).to_f32() * 14.0
+    let w = (usable - gap_total) / cols.to_f32()
+    let card_w = if w < 248.0 { 248.0 } else if w > 344.0 { 344.0 } else { w }
+    (cols, card_w)
+}
+
 priv fn draw_topbar(s: AppState, mut v: ui.View<Msg>) {
     let st_bar = v.style(style_topbar())
     let st_wordmark = v.style(ui.Style { color: .Some(c(COL_TEXT)), font: font_wordmark() })
     let st_crimson_dot = v.style(ui.Style { bg: .Some(c(COL_CRIMSON)), radius: 1.0 })
     let st_muted = v.style(style_text_muted())
     let st_ghost = v.style(style_btn_ghost())
+    let st_qual = v.style(style_btn_pill(s.video_1080p))
 
     let tab_home = v.style(style_btn_tab(s.screen == .Home))
     let tab_movies = v.style(style_btn_tab(s.screen == .Movies))
@@ -70,13 +91,14 @@ priv fn draw_topbar(s: AppState, mut v: ui.View<Msg>) {
             v.button_styled("nav_search", "SEARCH", tab_search, .SelectTab { tab: .Search })
         }
 
-        v.row("right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+        v.row("right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
             if s.busy {
                 draw_stamp(mut v, "syncing", "SYNC")
             }
             if s.session is .Some(sess) {
                 v.text("user", "${sess.username}", st_muted)
             }
+            v.button_styled("qual", if s.video_1080p { "1080P" } else { "720P" }, st_qual, .ToggleVideoQuality)
             v.button_styled("refresh", "SYNC", st_ghost, .RefreshHome)
             v.button_styled("signout", "SIGN OUT", st_ghost, .SignOut)
         }
@@ -123,6 +145,7 @@ priv fn draw_connect(s: AppState, mut v: ui.View<Msg>) {
                 v.field("server_url", "https://jellyfin.example.com", s.server_url, ui.FieldSpec { style: st_input }) { move val =>
                     .SetServerUrl { value: val }
                 }
+                v.on_key(.Enter, ui.Mods {}, .SubmitLogin)
             }
 
             if s.qc_active {
@@ -140,12 +163,14 @@ priv fn draw_connect(s: AppState, mut v: ui.View<Msg>) {
                     v.field("username", "username", s.username, ui.FieldSpec { style: st_input }) { move val =>
                         .SetUsername { value: val }
                     }
+                    v.on_key(.Enter, ui.Mods {}, .SubmitLogin)
                 }
                 v.col("f_pass", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
                     v.text("lbl", "PASSWORD", st_faint)
                     v.field("password", "password (or use Quick Connect below)", s.password, ui.FieldSpec { style: st_input }) { move val =>
                         .SetPassword { value: val }
                     }
+                    v.on_key(.Enter, ui.Mods {}, .SubmitLogin)
                 }
 
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
@@ -180,6 +205,97 @@ priv fn draw_section_header(mut v: ui.View<Msg>, key: str, title: str, count: u6
     }
 }
 
+/// 16:9 landscape card used on Home for Continue Watching and Next Up (episode stills / movie thumbs / backdrops).
+priv fn draw_landscape_card(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    key: str,
+    item: jellyfin.MediaItem,
+    card_w: f32,
+) {
+    let st_card = v.style(style_card())
+    let st_title = v.style(style_text_title())
+    let st_meta = v.style(style_text_muted())
+    let st_track = v.style(style_progress_track())
+    let st_fill = v.style(style_progress_fill())
+    let st_placeholder = v.style(ui.Style {
+        bg: .Some(c(COL_RAISED))
+        border: .Some(c(COL_BORDER))
+        border_w: 1.0
+        radius: 2.0
+        pad: ui.Insets.all(10.0)
+    })
+    let st_img = v.style(ui.Style { radius: 2.0, clip_children: true })
+
+    let img_w = card_w - 18.0
+    let img_h = img_w * 9.0 / 16.0
+    let img_opt = s.posters.lookup_ref(item.landscape_image())
+    let ratio = jellyfin.progress_ratio(item.playback_position_ticks, item.runtime_ticks)
+    let open_id = item.id.clone()
+
+    v.col(key, ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: 7.0, style: st_card }) { mut v =>
+        v.on_click(.OpenItem { item_id: open_id, kind: item.kind })
+
+        if img_opt is .Some(img_id) {
+            v.image_styled("img", ui.Size { w: img_w, h: img_h }, img_id, st_img)
+        } else {
+            v.col("ph", ui.Box { w: .Fixed { pt: img_w }, h: .Fixed { pt: img_h }, justify: .SpaceBetween, style: st_placeholder }) { mut v =>
+                v.row("ph_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    draw_stamp(mut v, "kind", item.kind.label())
+                    if !item.video_resolution.is_empty() {
+                        draw_badge(mut v, "res", item.video_resolution)
+                    }
+                }
+                v.col("ph_bot", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                    if item.kind == .Episode && !item.series_name.is_empty() {
+                        v.text("ph_ser", item.series_name, st_meta)
+                    }
+                    v.text("ph_name", item.name, st_title)
+                }
+            }
+        }
+
+        if ratio > 0.01 {
+            let fill_w = img_w * ratio
+            v.row("prog", ui.Box { w: .Fixed { pt: img_w }, h: .Fixed { pt: 3.0 }, style: st_track }) { mut v =>
+                v.rect("fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 3.0 }, style: st_fill })
+            }
+        }
+
+        if item.kind == .Episode && !item.series_name.is_empty() {
+            let ep_code = jellyfin.format_episode_code(item.parent_index, item.index_number)
+            v.row("ep_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                if !ep_code.is_empty() {
+                    draw_stamp(mut v, "code", ep_code)
+                }
+                v.text("sname", item.series_name, st_meta)
+            }
+        }
+
+        v.text("title", item.name, st_title)
+
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 4.0 }) { mut v =>
+            let left_meta = if item.playback_position_ticks > 0 && item.runtime_ticks > 0 {
+                jellyfin.format_remaining(item.playback_position_ticks, item.runtime_ticks)
+            } else if item.production_year is .Some(yr) {
+                "${yr}"
+            } else {
+                jellyfin.format_runtime_short(item.runtime_ticks)
+            }
+            v.text("m_left", left_meta, st_meta)
+
+            if item.played {
+                draw_badge(mut v, "done", "WATCHED")
+            } else if !item.video_resolution.is_empty() {
+                draw_badge(mut v, "res", item.video_resolution)
+            } else if !item.video_codec.is_empty() {
+                draw_badge(mut v, "vc", item.video_codec)
+            }
+        }
+    }
+}
+
+/// 2:3 portrait poster card used for Recently Added, Movies, TV Shows, and Search.
 priv fn draw_poster_card(
     s: AppState,
     mut v: ui.View<Msg>,
@@ -202,10 +318,8 @@ priv fn draw_poster_card(
     let st_img = v.style(ui.Style { radius: 2.0, clip_children: true })
 
     let poster_w = card_w - 18.0
-    let poster_h = poster_w * 1.45
-    let target_id = item.poster_target_id()
-    let target_tag = item.poster_target_tag()
-    let img_opt = s.posters.lookup(target_id, target_tag)
+    let poster_h = poster_w * 1.5
+    let img_opt = s.posters.lookup_ref(item.portrait_image())
     let ratio = jellyfin.progress_ratio(item.playback_position_ticks, item.runtime_ticks)
     let open_id = item.id.clone()
 
@@ -271,11 +385,20 @@ priv fn draw_poster_card(
     }
 }
 
-priv fn draw_card_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyfin.MediaItem], max_show: u64) {
-    let limit = if items.len() < max_show { items.len() } else { max_show }
+priv fn draw_landscape_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyfin.MediaItem], cols: u64, card_w: f32) {
+    let limit = if items.len() < cols { items.len() } else { cols }
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
         for i in 0..limit {
-            draw_poster_card(s, mut v, "c_${i}", items[i], 204.0)
+            draw_landscape_card(s, mut v, "lc_${i}", items[i], card_w)
+        }
+    }
+}
+
+priv fn draw_poster_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyfin.MediaItem], cols: u64, card_w: f32) {
+    let limit = if items.len() < cols { items.len() } else { cols }
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        for i in 0..limit {
+            draw_poster_card(s, mut v, "pc_${i}", items[i], card_w)
         }
     }
 }
@@ -283,6 +406,10 @@ priv fn draw_card_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyf
 priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
     let st_muted = v.style(style_text_muted())
     let st_err = v.style(style_text_error())
+    let vp_w = v.vp().w
+    let (land_cols, land_w) = calc_landscape_grid(vp_w)
+    let (port_cols, port_w) = calc_portrait_grid(vp_w)
+
     v.scroll("home_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
         v.col("home_col", ui.Box { w: .Fill, h: .Hug, gap: 26.0 }) { mut v =>
             if !s.error_line.is_empty() {
@@ -291,25 +418,25 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
             if !s.resume_items.is_empty() {
                 v.col("sec_resume", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
                     draw_section_header(mut v, "hdr_resume", "CONTINUE WATCHING", s.resume_items.len())
-                    draw_card_row(s, mut v, "row_resume", s.resume_items.view_of(), 5)
+                    draw_landscape_row(s, mut v, "row_resume", s.resume_items.view_of(), land_cols, land_w)
                 }
             }
             if !s.next_up_items.is_empty() {
                 v.col("sec_next", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
                     draw_section_header(mut v, "hdr_next", "NEXT UP // TV", s.next_up_items.len())
-                    draw_card_row(s, mut v, "row_next", s.next_up_items.view_of(), 5)
+                    draw_landscape_row(s, mut v, "row_next", s.next_up_items.view_of(), land_cols, land_w)
                 }
             }
             if !s.latest_movies.is_empty() {
                 v.col("sec_movies", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
                     draw_section_header(mut v, "hdr_movies", "RECENTLY ADDED // MOVIES", s.latest_movies.len())
-                    draw_card_row(s, mut v, "row_movies", s.latest_movies.view_of(), 5)
+                    draw_poster_row(s, mut v, "row_movies", s.latest_movies.view_of(), port_cols, port_w)
                 }
             }
             if !s.latest_shows.is_empty() {
                 v.col("sec_shows", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
                     draw_section_header(mut v, "hdr_shows", "RECENTLY ADDED // TV SHOWS", s.latest_shows.len())
-                    draw_card_row(s, mut v, "row_shows", s.latest_shows.view_of(), 5)
+                    draw_poster_row(s, mut v, "row_shows", s.latest_shows.view_of(), port_cols, port_w)
                 }
             }
             if s.resume_items.is_empty() && s.next_up_items.is_empty() && s.latest_movies.is_empty() && s.latest_shows.is_empty() {
@@ -329,6 +456,7 @@ priv fn draw_library(s: AppState, is_movies: bool, mut v: ui.View<Msg>) {
 
     let st_ghost = v.style(style_btn_ghost())
     let st_muted = v.style(style_text_muted())
+    let (cols_per_row, card_w) = calc_portrait_grid(v.vp().w)
 
     v.scroll("lib_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
         v.col("lib_col", ui.Box { w: .Fill, h: .Hug, gap: 18.0 }) { mut v =>
@@ -360,15 +488,14 @@ priv fn draw_library(s: AppState, is_movies: bool, mut v: ui.View<Msg>) {
             if items.is_empty() {
                 v.text("empty", if s.busy { "Loading..." } else { "No matching items." }, st_muted)
             } else {
-                let cols_per_row = 5u64
-                let num_rows = (items.len() + cols_per_row - 1) / cols_per_row
+                let num_rows = (items.len() + cols_per_row - 1u64) / cols_per_row
                 v.col("grid", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
                     for r in 0..num_rows {
                         v.row("r_${r}", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
                             for c_ix in 0..cols_per_row {
                                 let idx = r * cols_per_row + c_ix
                                 if idx < items.len() {
-                                    draw_poster_card(s, mut v, "g_${idx}", items[idx], 204.0)
+                                    draw_poster_card(s, mut v, "g_${idx}", items[idx], card_w)
                                 }
                             }
                         }
@@ -395,6 +522,7 @@ priv fn draw_search(s: AppState, mut v: ui.View<Msg>) {
     let st_input = v.style(style_input())
     let st_crimson = v.style(style_btn_crimson())
     let st_muted = v.style(style_text_muted())
+    let (cols_per_row, card_w) = calc_portrait_grid(v.vp().w)
 
     v.scroll("search_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
         v.col("search_col", ui.Box { w: .Fill, h: .Hug, gap: 18.0 }) { mut v =>
@@ -404,21 +532,21 @@ priv fn draw_search(s: AppState, mut v: ui.View<Msg>) {
                 v.field("search_q", "Search movies, series, episodes...", s.search_query, ui.FieldSpec { style: st_input }) { move val =>
                     .SetSearchQuery { value: val }
                 }
+                v.on_key(.Enter, ui.Mods {}, .RunSearch)
                 v.button_styled("btn_go", "SEARCH", st_crimson, .RunSearch)
             }
 
             if s.search_items.is_empty() {
-                v.text("hint", if s.search_query.is_empty() { "Type a title and click SEARCH." } else if s.busy { "Searching..." } else { "No results for \"${s.search_query}\"." }, st_muted)
+                v.text("hint", if s.search_query.is_empty() { "Start typing to search live, or press Enter." } else if s.busy || s.search_dirty { "Searching..." } else { "No results for \"${s.search_query}\"." }, st_muted)
             } else {
-                let cols_per_row = 5u64
-                let num_rows = (s.search_items.len() + cols_per_row - 1) / cols_per_row
+                let num_rows = (s.search_items.len() + cols_per_row - 1u64) / cols_per_row
                 v.col("sgrid", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
                     for r in 0..num_rows {
                         v.row("sr_${r}", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
                             for c_ix in 0..cols_per_row {
                                 let idx = r * cols_per_row + c_ix
                                 if idx < s.search_items.len() {
-                                    draw_poster_card(s, mut v, "sg_${idx}", s.search_items[idx], 204.0)
+                                    draw_poster_card(s, mut v, "sg_${idx}", s.search_items[idx], card_w)
                                 }
                             }
                         }
@@ -447,16 +575,23 @@ priv fn draw_detail(s: AppState, mut v: ui.View<Msg>) {
     let st_line = v.style(style_hairline())
     let st_img = v.style(ui.Style { radius: 3.0, clip_children: true })
 
-    let poster_id = s.posters.lookup(item.poster_target_id(), item.poster_target_tag())
+    let is_ep = item.kind == .Episode
+    let hero_img = if is_ep {
+        s.posters.lookup_ref(item.landscape_image())
+    } else {
+        s.posters.lookup_ref(item.portrait_image())
+    }
+    let art_w = if is_ep { 340.0f32 } else { 220.0f32 }
+    let art_h = if is_ep { 191.0f32 } else { 330.0f32 }
 
     v.scroll("detail_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
         v.col("detail_col", ui.Box { w: .Fill, h: .Hug, gap: 22.0 }) { mut v =>
             v.row("hero_row", ui.Box { w: .Fill, h: .Hug, gap: 24.0, style: st_panel }) { mut v =>
-                if poster_id is .Some(img_id) {
-                    v.image_styled("poster", ui.Size { w: 220.0, h: 330.0 }, img_id, st_img)
+                if hero_img is .Some(img_id) {
+                    v.image_styled("poster", ui.Size { w: art_w, h: art_h }, img_id, st_img)
                 } else {
                     let st_ph = v.style(ui.Style { bg: .Some(c(COL_RAISED)), border: .Some(c(COL_BORDER)), border_w: 1.0, pad: ui.Insets.all(14.0) })
-                    v.col("poster_ph", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 330.0 }, justify: .SpaceBetween, style: st_ph }) { mut v =>
+                    v.col("poster_ph", ui.Box { w: .Fixed { pt: art_w }, h: .Fixed { pt: art_h }, justify: .SpaceBetween, style: st_ph }) { mut v =>
                         draw_stamp(mut v, "k", item.kind.label())
                         v.text("n", item.name, st_body)
                     }
@@ -465,6 +600,12 @@ priv fn draw_detail(s: AppState, mut v: ui.View<Msg>) {
                 v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
                     v.row("badges", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                         draw_stamp(mut v, "kind", item.kind.label())
+                        if is_ep {
+                            let ep_code = jellyfin.format_episode_code(item.parent_index, item.index_number)
+                            if !ep_code.is_empty() {
+                                draw_badge(mut v, "epc", ep_code)
+                            }
+                        }
                         if item.production_year is .Some(yr) {
                             draw_badge(mut v, "yr", "${yr}")
                         }
@@ -489,6 +630,9 @@ priv fn draw_detail(s: AppState, mut v: ui.View<Msg>) {
                         }
                     }
 
+                    if is_ep && !item.series_name.is_empty() {
+                        v.text("ser_name", item.series_name, st_muted)
+                    }
                     v.text("title", item.name, st_hero)
 
                     if !item.tagline.is_empty() {
@@ -550,6 +694,7 @@ priv fn draw_detail(s: AppState, mut v: ui.View<Msg>) {
 priv fn draw_track_selectors(s: AppState, mut v: ui.View<Msg>) {
     let src = s.detail_sources[0]
     let st_faint = v.style(style_text_faint())
+    let st_ghost = v.style(style_btn_ghost())
 
     let audio_streams: Vec<jellyfin.MediaStream> = []
     let sub_streams: Vec<jellyfin.MediaStream> = []
@@ -562,29 +707,55 @@ priv fn draw_track_selectors(s: AppState, mut v: ui.View<Msg>) {
     }
 
     if !audio_streams.is_empty() {
-        v.row("audio_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-            v.text("albl", "AUDIO:", st_faint)
-            let max_a = if audio_streams.len() < 5 { audio_streams.len() } else { 5 }
-            for i in 0..max_a {
-                let st = audio_streams[i]
-                let active = s.selected_audio_idx == st.index
-                let pill = v.style(style_btn_pill(active))
-                v.button_styled("aud_${i}", st.short_label(), pill, .SelectAudioStream { index: st.index })
+        let show_n = if s.detail_show_all_audio || audio_streams.len() <= 4u64 { audio_streams.len() } else { 4u64 }
+        let rows = (show_n + 3u64) / 4u64
+        v.col("audio_sec", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.row("audio_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("albl", "AUDIO (${audio_streams.len()}):", st_faint)
+                if audio_streams.len() > 4u64 {
+                    let lbl = if s.detail_show_all_audio { "SHOW LESS" } else { "+${audio_streams.len() - 4u64} MORE" }
+                    v.button_styled("a_more", lbl, st_ghost, .ToggleDetailAudioAll)
+                }
+            }
+            for r in 0..rows {
+                v.row("ar_${r}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    for c_ix in 0..4u64 {
+                        let idx = r * 4u64 + c_ix
+                        if idx < show_n {
+                            let st = audio_streams[idx]
+                            let pill = v.style(style_btn_pill(s.selected_audio_idx == st.index))
+                            v.button_styled("aud_${idx}", st.short_label(), pill, .SelectAudioStream { index: st.index })
+                        }
+                    }
+                }
             }
         }
     }
 
     if !sub_streams.is_empty() {
-        v.row("sub_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-            v.text("slbl", "SUBS:", st_faint)
-            let off_pill = v.style(style_btn_pill(s.selected_sub_idx == 0))
-            v.button_styled("sub_off", "OFF", off_pill, .SelectSubtitleStream { index: 0 })
-            let max_s = if sub_streams.len() < 5 { sub_streams.len() } else { 5 }
-            for i in 0..max_s {
-                let st = sub_streams[i]
-                let active = s.selected_sub_idx == st.index
-                let pill = v.style(style_btn_pill(active))
-                v.button_styled("sub_${i}", st.short_label(), pill, .SelectSubtitleStream { index: st.index })
+        let show_n = if s.detail_show_all_subs || sub_streams.len() <= 4u64 { sub_streams.len() } else { 4u64 }
+        let rows = (show_n + 3u64) / 4u64
+        v.col("sub_sec", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.row("sub_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("slbl", "SUBTITLES (${sub_streams.len()}):", st_faint)
+                let off_pill = v.style(style_btn_pill(s.selected_sub_idx == 0))
+                v.button_styled("sub_off", "OFF", off_pill, .SelectSubtitleStream { index: 0 })
+                if sub_streams.len() > 4u64 {
+                    let lbl = if s.detail_show_all_subs { "SHOW LESS" } else { "+${sub_streams.len() - 4u64} MORE" }
+                    v.button_styled("s_more", lbl, st_ghost, .ToggleDetailSubsAll)
+                }
+            }
+            for r in 0..rows {
+                v.row("sr_${r}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    for c_ix in 0..4u64 {
+                        let idx = r * 4u64 + c_ix
+                        if idx < show_n {
+                            let st = sub_streams[idx]
+                            let pill = v.style(style_btn_pill(s.selected_sub_idx == st.index))
+                            v.button_styled("sub_${idx}", st.short_label(), pill, .SelectSubtitleStream { index: st.index })
+                        }
+                    }
+                }
             }
         }
     }
@@ -633,8 +804,109 @@ priv fn draw_episode_row(mut v: ui.View<Msg>, key: str, ep: jellyfin.MediaItem) 
                 item_id: ep.id.clone()
                 title: "${ep_code} ${ep.name}"
                 resume_ticks: ep.playback_position_ticks
+                is_episode: true
+                series_id: ep.series_id.clone()
+                season_id: ep.season_id.clone()
             })
             v.button_styled("info", "DETAILS", st_ghost, .OpenItem { item_id: ep.id.clone(), kind: .Episode })
+        }
+    }
+}
+
+priv fn draw_player_popover(s: AppState, mut v: ui.View<Msg>) {
+    let np = s.now_playing
+    let is_audio = s.player_popover == .Audio
+    let st_box = v.style(ui.Style {
+        bg: .Some(ca(COL_SUNKEN, 0.96))
+        border: .Some(c(COL_CRIMSON))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.all(14.0)
+    })
+    let st_sec = v.style(ui.Style { color: .Some(c(COL_TEXT)), font: font_section() })
+    let st_muted = v.style(style_text_muted())
+    let st_ghost = v.style(style_btn_ghost())
+    let st_line = v.style(style_hairline())
+
+    v.col("p_pop", ui.Box { w: .Fixed { pt: 390.0 }, h: .Hug, gap: 10.0, style: st_box }) { mut v =>
+        v.row("pop_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let heading = if is_audio {
+                "AUDIO TRACKS (${np.audio_tracks.len()})"
+            } else {
+                "SUBTITLE TRACKS (${np.sub_tracks.len()})"
+            }
+            v.text("h", heading, st_sec)
+            v.button_styled("close", "CLOSE", st_ghost, .PlayerClosePopover)
+        }
+
+        if !is_audio {
+            v.row("sub_delay_bar", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
+                v.text("dlbl", "SYNC: ${format_sub_delay_label(np.snapshot.sub_delay.to_f64())}", st_muted)
+                v.row("dbtns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("sd_m", "-0.25s", st_ghost, .PlayerSubDelayRel { delta_sec: -0.25 })
+                    v.button_styled("sd_0", "0s", st_ghost, .PlayerSubDelayReset)
+                    v.button_styled("sd_p", "+0.25s", st_ghost, .PlayerSubDelayRel { delta_sec: 0.25 })
+                }
+            }
+        }
+
+        v.rect("pop_hr", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_line })
+
+        v.scroll("pop_list", ui.Box { w: .Fill, h: .Fixed { pt: 260.0 } }) { mut v =>
+            v.col("pop_col", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                if is_audio {
+                    if np.audio_tracks.is_empty() {
+                        v.text("none", "No Jellyfin audio metadata available.", st_muted)
+                    } else {
+                        for i in 0..np.audio_tracks.len() {
+                            let tr = np.audio_tracks[i]
+                            let active = (np.active_audio_stream >= 0 && tr.stream_index == np.active_audio_stream)
+                                || (np.active_audio_stream < 0 && tr.mpv_id == np.snapshot.aid.to_i64())
+                            let st_item = v.style(style_btn_pill(active))
+                            v.button_styled("pa_${i}", tr.label, st_item, .PlayerPickAudio { stream_index: tr.stream_index })
+                        }
+                    }
+                } else {
+                    let off_active = np.active_sub_stream == 0 || (np.active_sub_stream < 0 && np.snapshot.sid <= 0)
+                    let st_off = v.style(style_btn_pill(off_active))
+                    v.button_styled("ps_off", "OFF (NO SUBTITLES)", st_off, .PlayerPickSub { stream_index: 0 })
+                    for i in 0..np.sub_tracks.len() {
+                        let tr = np.sub_tracks[i]
+                        let active = (np.active_sub_stream > 0 && tr.stream_index == np.active_sub_stream)
+                            || (np.active_sub_stream < 0 && !tr.is_external && tr.mpv_id == np.snapshot.sid.to_i64())
+                        let st_item = v.style(style_btn_pill(active))
+                        v.button_styled("ps_${i}", tr.label, st_item, .PlayerPickSub { stream_index: tr.stream_index })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_up_next_card(ep: jellyfin.MediaItem, countdown_sec: u64, mut v: ui.View<Msg>) {
+    let st_card = v.style(ui.Style {
+        bg: .Some(ca(COL_SUNKEN, 0.94))
+        border: .Some(c(COL_CRIMSON))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.all(14.0)
+    })
+    let st_title = v.style(style_text_title())
+    let st_muted = v.style(style_text_muted())
+    let st_crimson = v.style(style_btn_crimson())
+    let st_ghost = v.style(style_btn_ghost())
+    let ep_code = jellyfin.format_episode_code(ep.parent_index, ep.index_number)
+
+    v.col("up_next", ui.Box { w: .Fixed { pt: 340.0 }, h: .Hug, gap: 8.0, style: st_card }) { mut v =>
+        v.row("un_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            draw_stamp(mut v, "un_st", "UP NEXT")
+            v.text("un_cd", "AUTO-PLAY IN ${countdown_sec}s", st_muted)
+        }
+        let full_title = if ep_code.is_empty() { ep.name.clone() } else { "${ep_code} · ${ep.name}" }
+        v.text("un_t", full_title, st_title)
+        v.row("un_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.button_styled("un_play", "PLAY NOW ->", st_crimson, .PlayerPlayNextEpisode)
+            v.button_styled("un_cancel", "CANCEL", st_ghost, .PlayerDismissUpNext)
         }
     }
 }
@@ -655,10 +927,20 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
         border_w: 1.0
         pad: ui.Insets.xy(18.0, 12.0)
     })
+    let st_toast = v.style(ui.Style {
+        bg: .Some(ca(COL_SUNKEN, 0.92))
+        border: .Some(c(COL_CRIMSON))
+        border_w: 1.0
+        radius: 2.0
+        pad: ui.Insets.xy(14.0, 7.0)
+    })
     let st_title = v.style(style_text_title())
     let st_meta = v.style(style_text_muted())
     let st_crimson = v.style(style_btn_crimson())
     let st_ghost = v.style(style_btn_ghost())
+    let st_qual = v.style(style_btn_pill(s.video_1080p))
+    let st_aud_btn = v.style(style_btn_pill(s.player_popover == .Audio))
+    let st_sub_btn = v.style(style_btn_pill(s.player_popover == .Subtitles))
     let st_track = v.style(style_progress_track())
     let st_fill = v.style(style_progress_fill())
     let st_vid_box = v.style(ui.Style { bg: .Some(c(0x000000)) })
@@ -670,37 +952,82 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let vid_w = if avail_w / avail_h > aspect { avail_h * aspect } else { avail_w }
     let vid_h = vid_w / aspect
 
-    let pos_s = jellyfin.format_timecode(np.snapshot.position_sec)
-    let dur_s = jellyfin.format_timecode(np.snapshot.duration_sec)
-    let ratio = if np.snapshot.duration_sec > 0.1 {
+    let play_ratio = if np.snapshot.duration_sec > 0.1 {
         let r = (np.snapshot.position_sec / np.snapshot.duration_sec).to_f32()
         if r < 0.0 { 0.0 } else if r > 1.0 { 1.0 } else { r }
     } else {
         0.0
     }
+    let display_ratio = if s.scrub_dragging {
+        s.scrub_hover_ratio ?? play_ratio
+    } else {
+        play_ratio
+    }
+    let display_sec = if s.scrub_dragging && np.snapshot.duration_sec > 0.1 {
+        np.snapshot.duration_sec * display_ratio.to_f64()
+    } else {
+        np.snapshot.position_sec
+    }
+    let pos_s = jellyfin.format_timecode(display_sec)
+    let dur_s = jellyfin.format_timecode(np.snapshot.duration_sec)
     let bar_w = if avail_w > 64.0 { avail_w - 36.0 } else { 600.0 }
     let vol_pct = np.snapshot.volume.to_u64()
-    let show_hud = s.hud_visible || np.snapshot.is_paused() || !s.video_uploaded
+    let popover_open = s.player_popover != .None
+    let show_hud = s.hud_visible || np.snapshot.is_paused() || !s.video_uploaded || popover_open || s.scrub_dragging
+    let has_toast = !s.toast_text.is_empty()
+    let up_next_cd = np.up_next_countdown_sec()
 
     v.stack("player_root", ui.Box { w: .Fill, h: .Fill, style: st_cinema }) { mut v =>
         // Keyboard shortcuts while inside the in-app player.
         v.key(.Space, ui.Mods {}, .PlayerTogglePause)
         v.key(.Left, ui.Mods {}, .PlayerSeekRel { delta_sec: -10.0 })
         v.key(.Right, ui.Mods {}, .PlayerSeekRel { delta_sec: 10.0 })
-        v.key(.Escape, ui.Mods {}, .ExitPlayer)
+        v.key(.Up, ui.Mods {}, .PlayerVolumeRel { delta: 5.0 })
+        v.key(.Down, ui.Mods {}, .PlayerVolumeRel { delta: -5.0 })
+        v.key(.Char { ch: 'f' }, ui.Mods {}, .PlayerFullscreen)
+        v.key(.Char { ch: 'm' }, ui.Mods {}, .PlayerToggleMute)
+        v.key(.Escape, ui.Mods {}, .PlayerEscape)
 
-        // Show controls on cursor movement; hide immediately when cursor leaves the window.
-        v.on_input { move ev =>
+        // Show controls on cursor movement (masked to Move/Leave/Wheel only so clicks & keys pass freely).
+        // Only consume .Move when HUD is hidden or its 0.5s keepalive window has elapsed.
+        let pop_is_none = !popover_open
+        let want_wake = !s.hud_visible || s.hud_needs_wake
+        let root_mask = ui.InputMask.of(.Move).with(.Leave).with(.Wheel)
+        v.on_input_masked(root_mask) { move ev =>
             match ev.kind {
-                .Move => .Send(.PlayerHudWake)
+                .Move => if want_wake { .Send(.PlayerHudWake) } else { .Pass }
                 .Leave => .Send(.PlayerHudLeave)
+                .Wheel { dy, .. } => {
+                    if pop_is_none {
+                        if dy < -0.1 {
+                            .Send(.PlayerVolumeRel { delta: 5.0 })
+                        } else if dy > 0.1 {
+                            .Send(.PlayerVolumeRel { delta: -5.0 })
+                        } else {
+                            .Pass
+                        }
+                    } else {
+                        .Pass
+                    }
+                }
                 _ => .Pass
             }
         }
 
-        // Layer 1: Full-viewport video canvas (click video to toggle play/pause).
+        // Layer 1: Full-viewport video canvas (masked to Down only so Move/Leave/Wheel reach player_root).
         v.col("p_stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_vid_box }) { mut v =>
-            v.on_click(.PlayerTogglePause)
+            v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                match ev.kind {
+                    .Down { button: .Left, clicks } => {
+                        if clicks >= 2u32 {
+                            .Send(.PlayerDoubleClick)
+                        } else {
+                            .Send(.PlayerTogglePause)
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
             if s.video_uploaded {
                 if ui.ExternalSlot.new(1u32) is .Some(slot) {
                     v.image("video_frame", ui.Size { w: vid_w, h: vid_h }, ui.ImageId.external(slot))
@@ -727,40 +1054,87 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                         v.text("p_title", np.title, st_title)
                     }
                     v.row("p_right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        v.button_styled("p_qual", if s.video_1080p { "1080P" } else { "720P" }, st_qual, .ToggleVideoQuality)
+                        if np.next_episode is .Some(_) {
+                            v.button_styled("p_next_ep", "NEXT EP ->", st_crimson, .PlayerPlayNextEpisode)
+                        }
                         v.button_styled("p_fs", "FULLSCREEN", st_ghost, .PlayerFullscreen)
                         v.button_styled("p_stop", "STOP", st_ghost, .PlayerStop)
                     }
                 }
 
-                // Transparent center click zone (click video to toggle play/pause while HUD is visible).
-                v.col("p_mid", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    v.on_click(.PlayerTogglePause)
+                // Center canvas zone: masked to Down only so Move/Wheel reach player_root and child buttons stay clickable.
+                v.col("p_mid_click", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.all(16.0) }) { mut v =>
+                    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                        match ev.kind {
+                            .Down { button: .Left, clicks } => {
+                                if !pop_is_none {
+                                    .Send(.PlayerClosePopover)
+                                } else if clicks >= 2u32 {
+                                    .Send(.PlayerDoubleClick)
+                                } else {
+                                    .Send(.PlayerTogglePause)
+                                }
+                            }
+                            _ => .Pass
+                        }
+                    }
+
+                    v.row("p_toast_row", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                        if has_toast {
+                            v.row("p_toast", ui.Box { w: .Hug, h: .Hug, style: st_toast }) { mut v =>
+                                v.text("tt", s.toast_text, st_title)
+                            }
+                        }
+                    }
+
+                    v.row("p_overlay_row", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .End }) { mut v =>
+                        if popover_open {
+                            draw_player_popover(s, mut v)
+                        } else if up_next_cd is .Some(cd_sec) {
+                            if np.next_episode is .Some(next_ep) {
+                                draw_up_next_card(next_ep, cd_sec, mut v)
+                            }
+                        }
+                    }
                 }
 
                 // Bottom floating Bloodfin control deck
-                v.col("p_bot", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: st_bot }) { mut v =>
-                    // Clickable timeline scrub hit area (16pt tall for easy mouse/gaze aiming)
-                    v.row("p_scrub", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v =>
-                        v.on_input { move ev =>
+                v.col("p_bot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: st_bot }) { mut v =>
+                    // Hover timecode preview indicator above timeline
+                    if s.scrub_hover_ratio is .Some(hr) {
+                        if np.snapshot.duration_sec > 0.1 {
+                            let hover_tc = jellyfin.format_timecode(np.snapshot.duration_sec * hr.to_f64())
+                            v.row("p_hover_tc", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                draw_badge(mut v, "htc", "SEEK  ${hover_tc}")
+                                v.text("h_hint", if s.scrub_dragging { "RELEASE TO SEEK" } else { "CLICK OR DRAG TIMELINE" }, st_meta)
+                            }
+                        }
+                    }
+
+                    // Drag-to-scrub & hover timeline hit area (18pt tall, masked to pointer events only)
+                    v.row("p_scrub", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
+                        v.on_input_masked(ui.InputMask.pointer()) { move ev =>
+                            let frac = if ev.rect.w > 1.0 {
+                                ui.clamp01((ev.x - ev.rect.x) / ev.rect.w)
+                            } else {
+                                0.0
+                            }
                             match ev.kind {
-                                .Down { button: .Left, .. } => {
-                                    let frac = if ev.rect.w > 1.0 {
-                                        ui.clamp01((ev.x - ev.rect.x) / ev.rect.w)
-                                    } else {
-                                        0.0
-                                    }
-                                    .Send(.PlayerSeekRatio { ratio: frac })
-                                }
+                                .Down { button: .Left, .. } => .Send(.PlayerScrubStart { ratio: frac })
+                                .Move => .Send(.PlayerScrubMove { ratio: frac })
+                                .Up { button: .Left } => .Send(.PlayerScrubEnd { ratio: frac })
+                                .Cancel | .Leave => .Send(.PlayerScrubLeave)
                                 _ => .Pass
                             }
                         }
                         v.row("p_prog", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 5.0 }, style: st_track }) { mut v =>
-                            v.rect("p_fill", ui.Box { w: .Fixed { pt: bar_w * ratio }, h: .Fixed { pt: 5.0 }, style: st_fill })
+                            v.rect("p_fill", ui.Box { w: .Fixed { pt: bar_w * display_ratio }, h: .Fixed { pt: 5.0 }, style: st_fill })
                         }
                     }
 
-                    v.row("p_ctrls", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-                        v.row("p_transport", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    v.row("p_ctrls", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                        v.row("p_transport", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 7.0 }) { mut v =>
                             v.button_styled("p_pp", if np.snapshot.is_paused() { "PLAY" } else { "PAUSE" }, st_crimson, .PlayerTogglePause)
                             v.button_styled("p_b30", "-30s", st_ghost, .PlayerSeekRel { delta_sec: -30.0 })
                             v.button_styled("p_b10", "-10s", st_ghost, .PlayerSeekRel { delta_sec: -10.0 })
@@ -772,20 +1146,48 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                             v.text("p_tc", "${pos_s} / ${dur_s}", st_meta)
                         }
 
-                        v.row("p_tracks", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                            v.button_styled("p_aud", "AUDIO #${np.snapshot.aid}", st_ghost, .PlayerCycleAudio)
-                            v.button_styled("p_sub", if np.snapshot.sid <= 0 { "SUBS OFF" } else { "SUB #${np.snapshot.sid}" }, st_ghost, .PlayerCycleSub)
-                            v.button_styled("p_vdown", "VOL-", st_ghost, .PlayerVolumeRel { delta: -10.0 })
+                        v.row("p_tracks", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+                            v.button_styled("p_spd", format_speed_label(np.snapshot.speed.to_f64()), st_ghost, .PlayerCycleSpeed)
+                            v.button_styled("p_aud", np.audio_button_label(), st_aud_btn, .PlayerTogglePopover { popover: .Audio })
+                            v.button_styled("p_sub", np.sub_button_label(), st_sub_btn, .PlayerTogglePopover { popover: .Subtitles })
+                            v.button_styled("p_vdown", "VOL-", st_ghost, .PlayerVolumeRel { delta: -5.0 })
                             v.button_styled("p_mute", if np.snapshot.is_muted() { "MUTED" } else { "${vol_pct}%" }, st_ghost, .PlayerToggleMute)
-                            v.button_styled("p_vup", "VOL+", st_ghost, .PlayerVolumeRel { delta: 10.0 })
+                            v.button_styled("p_vup", "VOL+", st_ghost, .PlayerVolumeRel { delta: 5.0 })
                         }
                     }
                 }
             }
-        } else if np.active_intro_end_sec() is .Some(end_sec) {
-            // Subtle floating Skip Intro prompt even while HUD is hidden.
-            v.col("p_skip_only", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(24.0) }) { mut v =>
-                v.button_styled("p_skip_float", "SKIP INTRO ->", st_crimson, .PlayerSkipIntro { end_sec })
+        } else if has_toast || np.active_intro_end_sec().is_some() || up_next_cd.is_some() {
+            // Subtle floating overlays even while HUD is hidden (clicks on empty space still pause & wake HUD).
+            v.col("p_hid_overlay", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.all(24.0) }) { mut v =>
+                v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, clicks } => {
+                            if clicks >= 2u32 {
+                                .Send(.PlayerDoubleClick)
+                            } else {
+                                .Send(.PlayerTogglePause)
+                            }
+                        }
+                        _ => .Pass
+                    }
+                }
+                v.row("p_hid_top", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                    if has_toast {
+                        v.row("p_toast_h", ui.Box { w: .Hug, h: .Hug, style: st_toast }) { mut v =>
+                            v.text("tth", s.toast_text, st_title)
+                        }
+                    }
+                }
+                v.row("p_hid_bot", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .End }) { mut v =>
+                    if np.active_intro_end_sec() is .Some(end_sec) {
+                        v.button_styled("p_skip_float", "SKIP INTRO ->", st_crimson, .PlayerSkipIntro { end_sec })
+                    } else if up_next_cd is .Some(cd_sec) {
+                        if np.next_episode is .Some(next_ep) {
+                            draw_up_next_card(next_ep, cd_sec, mut v)
+                        }
+                    }
+                }
             }
         }
     }
