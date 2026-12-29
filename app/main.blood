@@ -1,0 +1,981 @@
+namespace bloodfin
+
+const PAGE_SIZE: u64 = 25
+
+priv fn submit_req(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    req: jellyfin.RequestSpec,
+    move kind: PendingKind,
+) needs { jellyfin.CurlSys } {
+    let id = pool.submit(1u32, req)
+    if id != 0 {
+        s.pending.insert(id, move kind)
+        s.busy = true
+    }
+}
+
+priv fn fetch_home(mut s: AppState, pool: jellyfin.AsyncHttp) needs { jellyfin.CurlSys } {
+    let .Some(sess) = s.session else { return }
+    submit_req(mut s, pool, jellyfin.user_views_request(sess), .UserViews)
+    submit_req(mut s, pool, jellyfin.resume_request(sess, 10), .HomeResume)
+    submit_req(mut s, pool, jellyfin.next_up_request(sess, 10), .HomeNextUp)
+}
+
+priv fn fetch_movies_page(mut s: AppState, pool: jellyfin.AsyncHttp) needs { jellyfin.CurlSys } {
+    let .Some(sess) = s.session else { return }
+    let req = jellyfin.library_items_request(
+        sess,
+        s.movies_view_id,
+        "Movie",
+        s.movies_sort,
+        s.movies_filter,
+        s.movies_page * PAGE_SIZE,
+        PAGE_SIZE,
+    )
+    submit_req(mut s, pool, req, .MoviesPage)
+}
+
+priv fn fetch_shows_page(mut s: AppState, pool: jellyfin.AsyncHttp) needs { jellyfin.CurlSys } {
+    let .Some(sess) = s.session else { return }
+    let req = jellyfin.library_items_request(
+        sess,
+        s.shows_view_id,
+        "Series",
+        s.shows_sort,
+        s.shows_filter,
+        s.shows_page * PAGE_SIZE,
+        PAGE_SIZE,
+    )
+    submit_req(mut s, pool, req, .ShowsPage)
+}
+
+priv fn open_item_detail(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    item_id: str,
+    kind: jellyfin.ItemKind,
+) needs { jellyfin.CurlSys } {
+    if s.screen != .Detail {
+        s.prev_screen = s.screen
+    }
+    s.screen = .Detail
+    s.detail_item = .None
+    s.detail_sources = []
+    s.detail_seasons = []
+    s.detail_episodes = []
+    s.selected_audio_idx = -1
+    s.selected_sub_idx = -1
+    s.selected_season_ix = 0
+    s.error_line = ""
+
+    if s.demo_mode {
+        for it in s.resume_items {
+            if it.id == item_id { s.detail_item = .Some(it.clone_item()) }
+        }
+        for it in s.next_up_items {
+            if it.id == item_id { s.detail_item = .Some(it.clone_item()) }
+        }
+        for it in s.latest_movies {
+            if it.id == item_id { s.detail_item = .Some(it.clone_item()) }
+        }
+        for it in s.latest_shows {
+            if it.id == item_id { s.detail_item = .Some(it.clone_item()) }
+        }
+        return
+    }
+
+    let .Some(sess) = s.session else { return }
+    submit_req(mut s, pool, jellyfin.item_detail_request(sess, item_id), .ItemDetail)
+    if kind == .Series {
+        submit_req(mut s, pool, jellyfin.seasons_request(sess, item_id), .SeriesSeasons)
+    } else {
+        submit_req(mut s, pool, jellyfin.playback_info_request(sess, item_id), .PlaybackInfo {
+            item_id: item_id.clone()
+            title: ""
+            start_sec: -1.0
+        })
+    }
+}
+
+priv fn queue_posters_for(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    items: [jellyfin.MediaItem],
+    max_items: u64,
+) needs { jellyfin.CurlSys, std.sys.Env, std.sys.Fs } {
+    if s.demo_mode {
+        return
+    }
+    let .Some(sess) = s.session else { return }
+    let limit = if items.len() < max_items { items.len() } else { max_items }
+    for i in 0..limit {
+        let tid = items[i].poster_target_id()
+        let ttag = items[i].poster_target_tag()
+        if tid.is_empty() || ttag.is_empty() {
+            continue
+        }
+        let key = poster_key(tid, ttag)
+        if !s.posters.mark_requested(key) {
+            continue
+        }
+        if jellyfin.read_cached_poster(tid, ttag) is .Some(disk_bytes) {
+            s.posters.enqueue_bytes(key, tid, ttag, move disk_bytes, false)
+        } else {
+            let req = jellyfin.poster_request(sess, tid, ttag, 260)
+            submit_req(mut s, pool, req, .Poster { key, item_id: tid, tag: ttag })
+        }
+    }
+}
+
+priv fn scan_visible_posters(mut s: AppState, pool: jellyfin.AsyncHttp) needs { jellyfin.CurlSys, std.sys.Env, std.sys.Fs } {
+    match s.screen {
+        .Home => {
+            let r = [it.clone_item() for it in s.resume_items]
+            let n = [it.clone_item() for it in s.next_up_items]
+            let m = [it.clone_item() for it in s.latest_movies]
+            let sh = [it.clone_item() for it in s.latest_shows]
+            queue_posters_for(mut s, pool, r.view_of(), 5)
+            queue_posters_for(mut s, pool, n.view_of(), 5)
+            queue_posters_for(mut s, pool, m.view_of(), 5)
+            queue_posters_for(mut s, pool, sh.view_of(), 5)
+        }
+        .Movies => {
+            let m = [it.clone_item() for it in s.movies_items]
+            queue_posters_for(mut s, pool, m.view_of(), PAGE_SIZE)
+        }
+        .Shows => {
+            let sh = [it.clone_item() for it in s.shows_items]
+            queue_posters_for(mut s, pool, sh.view_of(), PAGE_SIZE)
+        }
+        .Search => {
+            let sr = [it.clone_item() for it in s.search_items]
+            queue_posters_for(mut s, pool, sr.view_of(), 20)
+        }
+        .Detail => {
+            if s.detail_item is .Some(it) {
+                let single: Vec<jellyfin.MediaItem> = [it.clone_item()]
+                queue_posters_for(mut s, pool, single.view_of(), 1)
+            }
+        }
+        .Connect | .Player => ()
+    }
+}
+
+priv fn launch_playback(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    p: player.Player,
+    item_id: str,
+    title: str,
+    source: jellyfin.MediaSource,
+    start_sec: f64,
+) needs { jellyfin.CurlSys, player.MpvSys } {
+    let .Some(sess) = s.session else { return }
+    let (stream_url, _) = jellyfin.resolve_stream_url(sess, item_id, source)
+
+    // Map Jellyfin stream indices to mpv 1-based audio/subtitle track ordinals or external sub URL.
+    let mpv_aid = -1i64
+    let mpv_sid = if s.selected_sub_idx == 0 { 0i64 } else { -1i64 }
+    let ext_sub = ""
+
+    let audio_ord = 0i64
+    let sub_ord = 0i64
+    for st in source.streams {
+        if st.kind == .Audio {
+            audio_ord += 1
+            if s.selected_audio_idx >= 0 && st.index == s.selected_audio_idx {
+                mpv_aid = audio_ord
+            }
+        } else if st.kind == .Subtitle {
+            if !st.is_external {
+                sub_ord += 1
+                if s.selected_sub_idx > 0 && st.index == s.selected_sub_idx {
+                    mpv_sid = sub_ord
+                }
+            } else if s.selected_sub_idx > 0 && st.index == s.selected_sub_idx {
+                ext_sub = jellyfin.resolve_external_subtitle_url(sess, st) ?? ""
+            }
+        }
+    }
+
+    let rc = p.play(player.LaunchOptions {
+        url: stream_url
+        title: title.clone()
+        auth_header: jellyfin.session_auth_header(sess)
+        external_sub_url: ext_sub
+        start_sec
+        aid: mpv_aid
+        sid: mpv_sid
+    })
+
+    if rc < 0 {
+        s.error_line = "Failed to start libmpv playback (code ${rc})."
+        return
+    }
+
+    if s.screen != .Player {
+        s.player_return_screen = s.screen
+    }
+    s.screen = .Player
+    s.video_uploaded = false
+    s.video_frame_seq = 0
+    s.now_playing = NowPlaying {
+        item_id: item_id.clone()
+        title: title.clone()
+        media_source_id: source.id.clone()
+        snapshot: player.Snapshot.starting(start_sec, 0.0, false)
+        segments: []
+        last_report_ns: std.perf.now_ns()
+        was_paused: false
+    }
+
+    let start_ticks = jellyfin.seconds_to_ticks(start_sec)
+    submit_req(mut s, pool, jellyfin.playback_start_request(sess, item_id, source.id, start_ticks), .FireAndForget)
+    submit_req(mut s, pool, jellyfin.media_segments_request(sess, item_id), .MediaSegments { item_id: item_id.clone() })
+}
+
+priv fn handle_http_done(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    p: player.Player,
+    move done: jellyfin.CompletedRequest,
+) needs { jellyfin.CurlSys, player.MpvSys, std.sys.Env, std.sys.Fs } {
+    let .Some(kind) = s.pending.remove(done.id) else { return }
+    s.busy = !s.pending.is_empty()
+    s.dirty = true
+
+    if done.status < 200 || done.status >= 300 {
+        match move kind {
+            .Poster { key, .. } => {
+                s.posters.mark_failed(key)
+            }
+            .MediaSegments { .. } | .FireAndForget => ()
+            .QuickConnectPoll => ()
+            .QuickConnectInit => {
+                s.qc_active = false
+                s.qc_code = ""
+                s.qc_secret = ""
+                if !done.error.is_empty() {
+                    s.error_line = "Quick Connect failed (${s.server_url}): ${done.error}"
+                } else {
+                    s.error_line = "Quick Connect failed (${s.server_url}): HTTP ${done.status}"
+                }
+            }
+            _ => {
+                if !done.error.is_empty() {
+                    s.error_line = "Network error (${s.server_url}): ${done.error}"
+                } else {
+                    s.error_line = "Jellyfin returned HTTP ${done.status} (${s.server_url})"
+                }
+            }
+        }
+        return
+    }
+
+    match move kind {
+        .ServerPing => {
+            if (try jellyfin.parse_server_info(done.body.view_of())) is .Ok(info) {
+                s.status_line = "SERVER  ${info.server_name} (${info.version})"
+            }
+        }
+        .Login | .QuickConnectAuth => {
+            match try jellyfin.parse_auth_response(s.server_url, s.device_id, done.body.view_of()) {
+                .Ok(sess) => {
+                    s.qc_active = false
+                    s.qc_code = ""
+                    s.qc_secret = ""
+                    s.password = ""
+                    s.error_line = ""
+                    s.status_line = "CONNECTED  ${sess.server_url}"
+                    let _ = jellyfin.save_config(jellyfin.AppConfig {
+                        server_url: sess.server_url.clone()
+                        user_id: sess.user_id.clone()
+                        username: sess.username.clone()
+                        access_token: sess.access_token.clone()
+                        device_id: sess.device_id.clone()
+                    })
+                    s.session = .Some(move sess)
+                    s.screen = .Home
+                    fetch_home(mut s, pool)
+                }
+                .Err(_) => {
+                    s.error_line = "Invalid auth response from Jellyfin."
+                }
+            }
+        }
+        .QuickConnectInit => {
+            if (try jellyfin.parse_quick_connect(done.body.view_of())) is .Ok(qc) {
+                s.qc_active = true
+                s.qc_code = qc.code
+                s.qc_secret = qc.secret
+                s.qc_last_poll_ns = std.perf.now_ns()
+                s.error_line = ""
+            } else {
+                s.error_line = "Quick Connect is not enabled on this server."
+                s.qc_active = false
+            }
+        }
+        .QuickConnectPoll => {
+            if (try jellyfin.parse_quick_connect(done.body.view_of())) is .Ok(qc) {
+                if qc.authenticated && !s.qc_secret.is_empty() {
+                    let req = jellyfin.quick_connect_auth_request(s.server_url, s.device_id, s.qc_secret)
+                    submit_req(mut s, pool, req, .QuickConnectAuth)
+                }
+            }
+        }
+        .UserViews => {
+            if (try jellyfin.parse_library_views(done.body.view_of())) is .Ok(views) {
+                for vw in views {
+                    if vw.collection_type == "movies" && s.movies_view_id.is_empty() {
+                        s.movies_view_id = vw.id.clone()
+                    } else if vw.collection_type == "tvshows" && s.shows_view_id.is_empty() {
+                        s.shows_view_id = vw.id.clone()
+                    }
+                }
+                if s.session is .Some(sess) {
+                    submit_req(mut s, pool, jellyfin.latest_request(sess, s.movies_view_id, 10), .HomeLatestMovies)
+                    submit_req(mut s, pool, jellyfin.latest_request(sess, s.shows_view_id, 10), .HomeLatestShows)
+                }
+            }
+        }
+        .HomeResume => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
+                s.resume_items = move items
+                s.needs_poster_scan = true
+            }
+        }
+        .HomeNextUp => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
+                s.next_up_items = move items
+                s.needs_poster_scan = true
+            }
+        }
+        .HomeLatestMovies => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
+                s.latest_movies = move items
+                s.needs_poster_scan = true
+            }
+        }
+        .HomeLatestShows => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
+                s.latest_shows = move items
+                s.needs_poster_scan = true
+            }
+        }
+        .MoviesPage => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, total)) {
+                s.movies_items = move items
+                s.movies_total = total
+                s.needs_poster_scan = true
+            }
+        }
+        .ShowsPage => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, total)) {
+                s.shows_items = move items
+                s.shows_total = total
+                s.needs_poster_scan = true
+            }
+        }
+        .SearchResults => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
+                s.search_items = move items
+                s.needs_poster_scan = true
+            }
+        }
+        .ItemDetail => {
+            if (try jellyfin.parse_item(done.body.view_of())) is .Ok(item) {
+                let is_series = item.kind == .Series
+                let item_id = item.id.clone()
+                s.detail_item = .Some(move item)
+                s.needs_poster_scan = true
+                if is_series && s.detail_seasons.is_empty() {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.seasons_request(sess, item_id), .SeriesSeasons)
+                    }
+                }
+            }
+        }
+        .SeriesSeasons => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((seasons, _)) {
+                s.detail_seasons = move seasons
+                s.selected_season_ix = 0
+                if !s.detail_seasons.is_empty() {
+                    if s.session is .Some(sess) {
+                        if s.detail_item is .Some(series) {
+                            let sid = s.detail_seasons[0].id.clone()
+                            submit_req(mut s, pool, jellyfin.episodes_request(sess, series.id, sid), .SeasonEpisodes { season_id: sid })
+                        }
+                    }
+                }
+            }
+        }
+        .SeasonEpisodes { .. } => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((eps, _)) {
+                s.detail_episodes = move eps
+            }
+        }
+        .PlaybackInfo { item_id, title, start_sec } => {
+            if (try jellyfin.parse_playback_info(done.body.view_of())) is .Ok(sources) {
+                if start_sec >= 0.0 {
+                    // Direct play requested (e.g. from episode row).
+                    if !sources.is_empty() {
+                        launch_playback(mut s, pool, p, item_id, title, sources[0], start_sec)
+                    }
+                } else {
+                    // Populate track selectors for Detail screen.
+                    if !sources.is_empty() {
+                        for st in sources[0].streams {
+                            if st.kind == .Audio && st.is_default && s.selected_audio_idx < 0 {
+                                s.selected_audio_idx = st.index
+                            } else if st.kind == .Subtitle && st.is_default && s.selected_sub_idx < 0 {
+                                s.selected_sub_idx = st.index
+                            }
+                        }
+                    }
+                    s.detail_sources = move sources
+                }
+            }
+        }
+        .MediaSegments { item_id } => {
+            if s.now_playing.item_id == item_id {
+                if (try jellyfin.parse_media_segments(done.body.view_of())) is .Ok(segs) {
+                    s.now_playing.segments = move segs
+                }
+            }
+        }
+        .Poster { key, item_id, tag } => {
+            s.posters.enqueue_bytes(key, item_id, tag, move done.body, true)
+        }
+        .FireAndForget => ()
+    }
+}
+
+priv fn handle_msg(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    p: player.Player,
+    move msg: Msg,
+    move cmds: ui.Cmds<Msg>,
+) -> ui.Cmds<Msg> needs { jellyfin.CurlSys, player.MpvSys, std.sys.Env, std.sys.Fs } {
+    s.dirty = true
+    match move msg {
+        .SetServerUrl { value } => s.server_url = value
+        .SetUsername { value } => s.username = value
+        .SetPassword { value } => s.password = value
+        .SubmitLogin => {
+            let base = jellyfin.normalize_base_url(s.server_url)
+            if base.is_empty() || s.username.trim().is_empty() {
+                s.error_line = "Enter both a server URL and username."
+            } else {
+                s.server_url = base.clone()
+                s.error_line = ""
+                s.status_line = "Authenticating..."
+                let req = jellyfin.authenticate_request(jellyfin.Credentials {
+                    server_url: base
+                    device_id: s.device_id.clone()
+                    username: s.username.trim()
+                    password: s.password.clone()
+                })
+                submit_req(mut s, pool, req, .Login)
+            }
+        }
+        .StartQuickConnect => {
+            let base = jellyfin.normalize_base_url(s.server_url)
+            if base.is_empty() {
+                s.error_line = "Enter your Jellyfin server URL first."
+            } else {
+                s.server_url = base.clone()
+                s.error_line = ""
+                s.qc_active = true
+                let req = jellyfin.quick_connect_initiate_request(base, s.device_id)
+                submit_req(mut s, pool, req, .QuickConnectInit)
+            }
+        }
+        .CancelQuickConnect => {
+            s.qc_active = false
+            s.qc_code = ""
+            s.qc_secret = ""
+        }
+        .SignOut => {
+            p.stop()
+            s.now_playing = NowPlaying {}
+            s.video_uploaded = false
+            s.needs_clear_video = true
+            s.session = .None
+            s.screen = .Connect
+            s.resume_items = []
+            s.next_up_items = []
+            s.latest_movies = []
+            s.latest_shows = []
+            s.movies_items = []
+            s.shows_items = []
+            s.search_items = []
+            s.detail_item = .None
+            s.needs_release_posters = true
+            let _ = jellyfin.save_config(jellyfin.AppConfig {
+                server_url: s.server_url.clone()
+                device_id: s.device_id.clone()
+            })
+        }
+        .SelectTab { tab } => {
+            s.error_line = ""
+            match tab {
+                .Home => {
+                    s.screen = .Home
+                    s.needs_poster_scan = true
+                }
+                .Movies => {
+                    s.screen = .Movies
+                    if s.movies_items.is_empty() && !s.demo_mode {
+                        fetch_movies_page(mut s, pool)
+                    } else {
+                        s.needs_poster_scan = true
+                    }
+                }
+                .Shows => {
+                    s.screen = .Shows
+                    if s.shows_items.is_empty() && !s.demo_mode {
+                        fetch_shows_page(mut s, pool)
+                    } else {
+                        s.needs_poster_scan = true
+                    }
+                }
+                .Search => {
+                    s.screen = .Search
+                }
+            }
+        }
+        .GoBack => {
+            s.screen = s.prev_screen
+            s.needs_poster_scan = true
+        }
+        .RefreshHome => {
+            if !s.demo_mode {
+                fetch_home(mut s, pool)
+            }
+        }
+        .SetMoviesSort { sort } => {
+            s.movies_sort = sort
+            s.movies_page = 0
+            if !s.demo_mode { fetch_movies_page(mut s, pool) }
+        }
+        .SetMoviesFilter { filter } => {
+            s.movies_filter = filter
+            s.movies_page = 0
+            if !s.demo_mode { fetch_movies_page(mut s, pool) }
+        }
+        .MoviesPrevPage => {
+            if s.movies_page > 0 {
+                s.movies_page -= 1
+                if !s.demo_mode { fetch_movies_page(mut s, pool) }
+            }
+        }
+        .MoviesNextPage => {
+            s.movies_page += 1
+            if !s.demo_mode { fetch_movies_page(mut s, pool) }
+        }
+        .SetShowsSort { sort } => {
+            s.shows_sort = sort
+            s.shows_page = 0
+            if !s.demo_mode { fetch_shows_page(mut s, pool) }
+        }
+        .SetShowsFilter { filter } => {
+            s.shows_filter = filter
+            s.shows_page = 0
+            if !s.demo_mode { fetch_shows_page(mut s, pool) }
+        }
+        .ShowsPrevPage => {
+            if s.shows_page > 0 {
+                s.shows_page -= 1
+                if !s.demo_mode { fetch_shows_page(mut s, pool) }
+            }
+        }
+        .ShowsNextPage => {
+            s.shows_page += 1
+            if !s.demo_mode { fetch_shows_page(mut s, pool) }
+        }
+        .SetSearchQuery { value } => {
+            s.search_query = value
+        }
+        .RunSearch => {
+            let q = s.search_query.trim()
+            if !q.is_empty() && !s.demo_mode {
+                if s.session is .Some(sess) {
+                    submit_req(mut s, pool, jellyfin.search_request(sess, q, 25), .SearchResults)
+                }
+            }
+        }
+        .OpenItem { item_id, kind } => {
+            open_item_detail(mut s, pool, item_id, kind)
+        }
+        .SelectSeason { index } => {
+            if index < s.detail_seasons.len() {
+                s.selected_season_ix = index
+                s.detail_episodes = []
+                if s.session is .Some(sess) {
+                    if s.detail_item is .Some(series) {
+                        let sid = s.detail_seasons[index].id.clone()
+                        submit_req(mut s, pool, jellyfin.episodes_request(sess, series.id, sid), .SeasonEpisodes { season_id: sid })
+                    }
+                }
+            }
+        }
+        .SelectAudioStream { index } => s.selected_audio_idx = index
+        .SelectSubtitleStream { index } => s.selected_sub_idx = index
+        .PlayCurrent { resume } => {
+            if s.demo_mode {
+                s.status_line = "Demo mode: connect a Jellyfin server to play video."
+            } else if s.detail_item is .Some(item) {
+                let start_sec = if resume { jellyfin.ticks_to_seconds(item.playback_position_ticks) } else { 0.0 }
+                if !s.detail_sources.is_empty() {
+                    let src = s.detail_sources[0].clone_source()
+                    launch_playback(mut s, pool, p, item.id.clone(), item.name.clone(), src, start_sec)
+                } else if s.session is .Some(sess) {
+                    let iid = item.id.clone()
+                    let title = item.name.clone()
+                    submit_req(mut s, pool, jellyfin.playback_info_request(sess, iid), .PlaybackInfo {
+                        item_id: iid
+                        title
+                        start_sec
+                    })
+                }
+            }
+        }
+        .PlayItemDirect { item_id, title, resume_ticks } => {
+            if !s.demo_mode {
+                if s.session is .Some(sess) {
+                    submit_req(mut s, pool, jellyfin.playback_info_request(sess, item_id), .PlaybackInfo {
+                        item_id
+                        title
+                        start_sec: jellyfin.ticks_to_seconds(resume_ticks)
+                    })
+                }
+            }
+        }
+        .TogglePlayedCurrent => {
+            if s.detail_item is .Some(item) {
+                let next_played = !item.played
+                let iid = item.id.clone()
+                let updated = item.clone_item()
+                updated.played = next_played
+                s.detail_item = .Some(move updated)
+                if !s.demo_mode {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.set_played_request(sess, iid, next_played), .FireAndForget)
+                    }
+                }
+            }
+        }
+        .OpenPlayerView => {
+            if s.now_playing.snapshot.is_active() {
+                if s.screen != .Player {
+                    s.player_return_screen = s.screen
+                }
+                s.screen = .Player
+            }
+        }
+        .ExitPlayer => {
+            // Keep playback alive (mini bar) or return cleanly to library; pressing STOP stops playback.
+            s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
+                .Home
+            } else {
+                s.player_return_screen
+            }
+            s.needs_poster_scan = true
+        }
+        .PlayerFullscreen => cmds.fullscreen()
+        .PlayerTogglePause => p.toggle_pause()
+        .PlayerSeekRel { delta_sec } => p.seek_rel(delta_sec)
+        .PlayerSkipIntro { end_sec } => {
+            p.seek_abs(end_sec)
+        }
+        .PlayerCycleAudio => p.cycle_audio()
+        .PlayerCycleSub => p.cycle_sub()
+        .PlayerToggleMute => p.toggle_mute()
+        .PlayerVolumeRel { delta } => p.adjust_volume(delta)
+        .PlayerStop => {
+            if s.now_playing.snapshot.is_active() {
+                if !s.demo_mode {
+                    if s.session is .Some(sess) {
+                        let ticks = jellyfin.seconds_to_ticks(s.now_playing.snapshot.position_sec)
+                        submit_req(mut s, pool, jellyfin.playback_stopped_request(
+                            sess,
+                            s.now_playing.item_id,
+                            s.now_playing.media_source_id,
+                            ticks,
+                        ), .FireAndForget)
+                    }
+                }
+            }
+            p.stop()
+            s.now_playing = NowPlaying {}
+            s.video_uploaded = false
+            s.needs_clear_video = true
+            if s.screen == .Player {
+                s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
+                    .Home
+                } else {
+                    s.player_return_screen
+                }
+            }
+            if !s.demo_mode {
+                fetch_home(mut s, pool)
+            }
+        }
+        .Quit => cmds.quit()
+    }
+    move cmds
+}
+
+priv fn poll_background(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    p: player.Player,
+    mut sh: ui.Window,
+    mut frame_buf: [u8],
+) -> bool needs { jellyfin.CurlSys, player.MpvSys, ui.WindowHost, std.sys.Env, std.sys.Fs } {
+    let changed = false
+
+    if s.needs_release_posters {
+        s.needs_release_posters = false
+        s.posters.release_all(mut sh)
+        changed = true
+    }
+
+    if s.needs_clear_video {
+        s.needs_clear_video = false
+        if ui.ExternalSlot.new(1u32) is .Some(slot) {
+            sh.clear_external(slot)
+        }
+        changed = true
+    }
+
+    // 1. Drain completed async HTTPS calls.
+    loop {
+        let .Some(done) = pool.poll() else { break }
+        handle_http_done(mut s, pool, p, move done)
+        changed = true
+    }
+
+    // 2. Queue any needed poster downloads for visible items.
+    if s.needs_poster_scan {
+        s.needs_poster_scan = false
+        scan_visible_posters(mut s, pool)
+    }
+
+    // 3. Decode & upload up to 2 posters per frame to keep UI smooth.
+    if s.posters.process_queue(mut sh, 2) {
+        changed = true
+    }
+
+    // 4. Quick Connect auto-poll every 2.5 seconds.
+    let now = std.perf.now_ns()
+    if s.qc_active && !s.qc_secret.is_empty() && now - s.qc_last_poll_ns >= 2_500_000_000u64 {
+        s.qc_last_poll_ns = now
+        let req = jellyfin.quick_connect_check_request(s.server_url, s.device_id, s.qc_secret)
+        submit_req(mut s, pool, req, .QuickConnectPoll)
+    }
+
+    // 5. Poll libmpv playback state, upload latest decoded video frame in-app, and sync Jellyfin every 10s.
+    let was_active = s.now_playing.snapshot.is_active()
+    let snap = p.poll()
+    if snap.is_active() {
+        let prev_sec = s.now_playing.snapshot.position_sec.to_u64()
+        let next_sec = snap.position_sec.to_u64()
+        if prev_sec != next_sec
+            || s.now_playing.snapshot.paused != snap.paused
+            || s.now_playing.snapshot.muted != snap.muted
+            || s.now_playing.snapshot.aid != snap.aid
+            || s.now_playing.snapshot.sid != snap.sid
+            || s.now_playing.snapshot.hwdec_active != snap.hwdec_active
+            || !was_active
+        {
+            changed = true
+        }
+        s.now_playing.snapshot = snap
+
+        // Upload newly rendered RGBA8 frame directly into external Vulkan texture slot 1.
+        if s.screen == .Player {
+            let vw = 0u32
+            let vh = 0u32
+            if p.copy_frame(mut s.video_frame_seq, mut frame_buf, mut vw, mut vh) {
+                if ui.ExternalSlot.new(1u32) is .Some(slot) {
+                    if sh.upload_external(slot, frame_buf, vw.to_u64(), vh.to_u64(), .Rgba8) {
+                        s.video_uploaded = true
+                        changed = true
+                    }
+                }
+            }
+        }
+
+        let paused_changed = snap.is_paused() != s.now_playing.was_paused
+        if paused_changed || (now - s.now_playing.last_report_ns >= 10_000_000_000u64) {
+            s.now_playing.last_report_ns = now
+            s.now_playing.was_paused = snap.is_paused()
+            if !s.demo_mode {
+                if s.session is .Some(sess) {
+                    let ticks = jellyfin.seconds_to_ticks(snap.position_sec)
+                    submit_req(mut s, pool, jellyfin.playback_progress_request(
+                        sess,
+                        s.now_playing.item_id,
+                        s.now_playing.media_source_id,
+                        ticks,
+                        snap.is_paused(),
+                    ), .FireAndForget)
+                }
+            }
+        }
+    } else if was_active {
+        // Video ended cleanly: report stopped, release GPU video texture, and return to library.
+        if !s.demo_mode {
+            if s.session is .Some(sess) {
+                let ticks = jellyfin.seconds_to_ticks(s.now_playing.snapshot.position_sec)
+                submit_req(mut s, pool, jellyfin.playback_stopped_request(
+                    sess,
+                    s.now_playing.item_id,
+                    s.now_playing.media_source_id,
+                    ticks,
+                ), .FireAndForget)
+            }
+            fetch_home(mut s, pool)
+        }
+        s.now_playing = NowPlaying {}
+        s.video_uploaded = false
+        if ui.ExternalSlot.new(1u32) is .Some(slot) {
+            sh.clear_external(slot)
+        }
+        if s.screen == .Player {
+            s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
+                .Home
+            } else {
+                s.player_return_screen
+            }
+        }
+        changed = true
+    }
+
+    if s.dirty {
+        s.dirty = false
+        changed = true
+    }
+    changed
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, jellyfin.CurlSys, player.MpvSys } {
+        let args = std.os.args()
+        let demo = false
+        let demo_detail = false
+        let force_connect = false
+        for i in 0..args.len() {
+            if args[i] == "--demo" {
+                demo = true
+            } else if args[i] == "--demo-detail" {
+                demo = true
+                demo_detail = true
+            } else if args[i] == "--connect" {
+                force_connect = true
+            }
+        }
+
+        let state = if demo {
+            let d = AppState.new_demo()
+            if demo_detail && !d.resume_items.is_empty() {
+                d.screen = .Detail
+                d.detail_item = .Some(d.resume_items[0].clone_item())
+                d.now_playing = NowPlaying {
+                    item_id: "m1"
+                    title: "Blade Runner 2049"
+                    media_source_id: "src1"
+                    snapshot: player.Snapshot.starting(3820.0, 9840.0, true)
+                    segments: [jellyfin.MediaSegment { kind: .Intro, start_ticks: 38_000_000_000, end_ticks: 39_000_000_000 }]
+                }
+            }
+            move d
+        } else {
+            let cfg = jellyfin.load_config()
+            let s = AppState {
+                server_url: cfg.server_url.clone()
+                username: cfg.username.clone()
+                device_id: cfg.device_id.clone()
+            }
+            if !force_connect && !cfg.server_url.is_empty() && !cfg.access_token.is_empty() && !cfg.user_id.is_empty() {
+                s.session = .Some(jellyfin.Session {
+                    server_url: jellyfin.normalize_base_url(cfg.server_url)
+                    user_id: cfg.user_id
+                    username: cfg.username
+                    access_token: cfg.access_token
+                    device_id: cfg.device_id
+                })
+                s.screen = .Home
+            }
+            move s
+        }
+
+        let pool = jellyfin.AsyncHttp.open()
+        defer pool.close()
+        let mpv_player = player.Player.open()
+        defer mpv_player.close()
+
+        if !state.demo_mode && state.session is .Some(_) {
+            fetch_home(mut state, pool)
+        }
+
+        let sh = ui.Window.open(
+            1280.0,
+            760.0,
+            "Bloodfin",
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard { min_w_pt: 960.0, min_h_pt: 600.0 },
+        )
+        if !sh.is_open() {
+            return 2u8
+        }
+        defer {
+            state.posters.release_all(mut sh)
+            sh.close()
+        }
+
+        register_fonts(mut sh)
+        let scene = ui.Scene.new<Msg>(1280.0, 760.0)
+        let ev_buf = Vec.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let video_buf = Vec.filled<u8>(player.VIDEO_FRAME_BYTES, 0u8)
+        let text = ui.OutlineText {}
+
+        loop {
+            if poll_background(mut state, pool, mpv_player, mut sh, mut video_buf.items.slice_mut(0u64, player.VIDEO_FRAME_BYTES)) {
+                scene.invalidate()
+            }
+
+            let kind = scene.step_host_with(state, mut sh, draw_app)
+            let active = scene.wants_frame()
+            if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+                let _ = sh.present(mut scene, kind, active)
+            }
+            if scene.quit {
+                break
+            }
+
+            let wait_ms = if state.screen == .Player && state.now_playing.snapshot.is_active() {
+                8u64
+            } else {
+                16u64
+            }
+            let alive = sh.poll_inputs_with(
+                wait_ms,
+                mut ev_buf.items.slice_mut(0u64, 32u64),
+                mut scene,
+                mut state,
+                text,
+                draw_app,
+            ) { mut st, move msg, move cmds =>
+                handle_msg(mut st, pool, mpv_player, move msg, move cmds)
+            }
+            if !alive || scene.quit {
+                break
+            }
+        }
+        0u8
+    }
+}

@@ -1,0 +1,311 @@
+namespace bloodfin
+
+// Bloodfin visual system derived directly from blood-lang.org ("Printed, not rendered"):
+// warm ink-black ground, stepped charcoal surfaces, 1px hairline rules, one printed crimson accent,
+// high-contrast warm paper ink, and crisp monospace/tabular typography.
+
+pub const COL_GROUND: u32 = 0x0a0a0a
+pub const COL_SUNKEN: u32 = 0x070707
+pub const COL_SURFACE: u32 = 0x111111
+pub const COL_RAISED: u32 = 0x171615
+pub const COL_HOVER: u32 = 0x201e1c
+pub const COL_PRESSED: u32 = 0x2a2724
+pub const COL_BORDER: u32 = 0x24221f
+pub const COL_BORDER_STRONG: u32 = 0x3b3732
+
+pub const COL_CRIMSON: u32 = 0xdc1f3a
+pub const COL_CRIMSON_HOVER: u32 = 0xf02b47
+pub const COL_CRIMSON_PRESSED: u32 = 0xb5182f
+pub const COL_CRIMSON_SOFT: u32 = 0x2c0e14
+pub const COL_CRIMSON_ALERT: u32 = 0xff4258
+
+pub const COL_TEXT: u32 = 0xf3f1ed
+pub const COL_TEXT_SUB: u32 = 0xa8a49c
+pub const COL_TEXT_FAINT: u32 = 0x6e6a64
+pub const COL_STAMP_INK: u32 = 0x090909
+
+pub const COL_OK: u32 = 0x7ccd8e
+pub const COL_WARN: u32 = 0xe0ae57
+
+pub const FACE_DISPLAY: u8 = 16u8
+
+pub fn c(rgb: u32) -> ui.Color {
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+pub fn ca(rgb: u32, a: f32) -> ui.Color {
+    ui.Color.from_rgb(rgb, a)
+}
+
+pub fn register_fonts(mut sh: ui.Window) needs { ui.WindowHost } {
+    let _ = sh.font(ui.FACE_REGULAR, "Adwaita Mono", 4u8)
+    let _ = sh.font(ui.FACE_MEDIUM, "Adwaita Mono", 5u8)
+    let _ = sh.font(ui.FACE_SEMIBOLD, "Adwaita Mono", 6u8)
+    let _ = sh.font(ui.FACE_BOLD, "Adwaita Mono", 7u8)
+    let _ = sh.font(ui.FACE_MONO, "Adwaita Mono", 4u8)
+    let _ = sh.font(ui.FACE_TABULAR_MONO, "Adwaita Mono", 4u8)
+    let _ = sh.font(FACE_DISPLAY, "Adwaita Sans", 7u8)
+}
+
+pub fn font_wordmark() -> ui.Font {
+    ui.Font { face: FACE_DISPLAY, size_pt: 22.0, explicit_face: true }
+}
+
+pub fn font_hero() -> ui.Font {
+    ui.Font { face: FACE_DISPLAY, size_pt: 28.0, explicit_face: true }
+}
+
+pub fn font_section() -> ui.Font {
+    ui.Font { face: ui.FACE_BOLD, size_pt: 13.0, explicit_face: true }
+}
+
+pub fn font_title() -> ui.Font {
+    ui.Font { face: ui.FACE_SEMIBOLD, size_pt: 14.0, explicit_face: true }
+}
+
+pub fn font_body() -> ui.Font {
+    ui.Font { face: ui.FACE_REGULAR, size_pt: 13.0, explicit_face: true, line_height: 20.0 }
+}
+
+pub fn font_meta() -> ui.Font {
+    ui.Font { face: ui.FACE_MONO, size_pt: 11.5, explicit_face: true, tabular_digits: true }
+}
+
+pub fn font_stamp() -> ui.Font {
+    ui.Font { face: ui.FACE_BOLD, size_pt: 11.0, explicit_face: true, tabular_digits: true }
+}
+
+pub fn font_code() -> ui.Font {
+    ui.Font { face: ui.FACE_BOLD, size_pt: 32.0, explicit_face: true, tabular_digits: true }
+}
+
+pub fn style_root() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_GROUND))
+        color: .Some(c(COL_TEXT))
+        font: font_body()
+    }
+}
+
+pub fn style_topbar() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_SUNKEN))
+        border: .Some(c(COL_BORDER))
+        border_w: 1.0
+        pad: ui.Insets.xy(20.0, 12.0)
+    }
+}
+
+pub fn style_panel() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_SURFACE))
+        border: .Some(c(COL_BORDER))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.all(20.0)
+    }
+}
+
+pub fn style_card() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_SURFACE))
+        hover_bg: .Some(c(COL_HOVER))
+        pressed_bg: .Some(c(COL_PRESSED))
+        border: .Some(c(COL_BORDER))
+        hover_border: .Some(c(COL_CRIMSON))
+        pressed_border: .Some(c(COL_CRIMSON_HOVER))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.all(8.0)
+        clip_children: true
+    }
+}
+
+pub fn style_episode_row() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_SURFACE))
+        hover_bg: .Some(c(COL_HOVER))
+        pressed_bg: .Some(c(COL_PRESSED))
+        border: .Some(c(COL_BORDER))
+        hover_border: .Some(c(COL_BORDER_STRONG))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.xy(14.0, 12.0)
+    }
+}
+
+pub fn style_btn_crimson() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_CRIMSON))
+        hover_bg: .Some(c(COL_CRIMSON_HOVER))
+        pressed_bg: .Some(c(COL_CRIMSON_PRESSED))
+        color: .Some(c(COL_STAMP_INK))
+        hover_color: .Some(c(COL_STAMP_INK))
+        pressed_color: .Some(c(COL_STAMP_INK))
+        font: ui.Font { face: ui.FACE_BOLD, size_pt: 12.5, explicit_face: true }
+        radius: 2.0
+        pad: ui.Insets.xy(16.0, 9.0)
+    }
+}
+
+pub fn style_btn_ghost() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_RAISED))
+        hover_bg: .Some(c(COL_HOVER))
+        pressed_bg: .Some(c(COL_PRESSED))
+        border: .Some(c(COL_BORDER))
+        hover_border: .Some(c(COL_BORDER_STRONG))
+        border_w: 1.0
+        color: .Some(c(COL_TEXT))
+        font: ui.Font { face: ui.FACE_MEDIUM, size_pt: 12.0, explicit_face: true }
+        radius: 2.0
+        pad: ui.Insets.xy(12.0, 7.0)
+    }
+}
+
+pub fn style_btn_tab(active: bool) -> ui.Style {
+    if active {
+        ui.Style {
+            bg: .Some(c(COL_CRIMSON))
+            hover_bg: .Some(c(COL_CRIMSON_HOVER))
+            color: .Some(c(COL_STAMP_INK))
+            hover_color: .Some(c(COL_STAMP_INK))
+            font: font_stamp()
+            radius: 2.0
+            pad: ui.Insets.xy(12.0, 7.0)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(c(COL_SUNKEN))
+            hover_bg: .Some(c(COL_HOVER))
+            border: .Some(c(COL_BORDER))
+            hover_border: .Some(c(COL_BORDER_STRONG))
+            border_w: 1.0
+            color: .Some(c(COL_TEXT_SUB))
+            hover_color: .Some(c(COL_TEXT))
+            font: font_stamp()
+            radius: 2.0
+            pad: ui.Insets.xy(12.0, 7.0)
+        }
+    }
+}
+
+pub fn style_btn_pill(active: bool) -> ui.Style {
+    if active {
+        ui.Style {
+            bg: .Some(c(COL_CRIMSON_SOFT))
+            hover_bg: .Some(c(COL_CRIMSON_SOFT))
+            border: .Some(c(COL_CRIMSON))
+            border_w: 1.0
+            color: .Some(c(COL_TEXT))
+            font: font_meta()
+            radius: 2.0
+            pad: ui.Insets.xy(10.0, 6.0)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(c(COL_SUNKEN))
+            hover_bg: .Some(c(COL_HOVER))
+            border: .Some(c(COL_BORDER))
+            hover_border: .Some(c(COL_BORDER_STRONG))
+            border_w: 1.0
+            color: .Some(c(COL_TEXT_SUB))
+            hover_color: .Some(c(COL_TEXT))
+            font: font_meta()
+            radius: 2.0
+            pad: ui.Insets.xy(10.0, 6.0)
+        }
+    }
+}
+
+pub fn style_stamp_box() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_CRIMSON))
+        radius: 2.0
+        pad: ui.Insets.xy(7.0, 3.0)
+    }
+}
+
+pub fn style_stamp_text() -> ui.Style {
+    ui.Style {
+        color: .Some(c(COL_STAMP_INK))
+        font: font_stamp()
+    }
+}
+
+pub fn style_badge_box() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_RAISED))
+        border: .Some(c(COL_BORDER_STRONG))
+        border_w: 1.0
+        radius: 2.0
+        pad: ui.Insets.xy(6.0, 2.0)
+    }
+}
+
+pub fn style_badge_text() -> ui.Style {
+    ui.Style {
+        color: .Some(c(COL_TEXT_SUB))
+        font: font_meta()
+    }
+}
+
+pub fn style_input() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_SUNKEN))
+        border: .Some(c(COL_BORDER_STRONG))
+        hover_border: .Some(c(COL_TEXT_SUB))
+        pressed_border: .Some(c(COL_CRIMSON))
+        border_w: 1.0
+        color: .Some(c(COL_TEXT))
+        caret_ink: .Some(c(COL_CRIMSON))
+        font: ui.Font { face: ui.FACE_MONO, size_pt: 13.0, explicit_face: true }
+        radius: 2.0
+        pad: ui.Insets.xy(10.0, 7.0)
+    }
+}
+
+pub fn style_text_primary() -> ui.Style {
+    ui.Style { color: .Some(c(COL_TEXT)), font: font_body() }
+}
+
+pub fn style_text_title() -> ui.Style {
+    ui.Style { color: .Some(c(COL_TEXT)), font: font_title() }
+}
+
+pub fn style_text_muted() -> ui.Style {
+    ui.Style { color: .Some(c(COL_TEXT_SUB)), font: font_meta() }
+}
+
+pub fn style_text_faint() -> ui.Style {
+    ui.Style { color: .Some(c(COL_TEXT_FAINT)), font: font_meta() }
+}
+
+pub fn style_text_error() -> ui.Style {
+    ui.Style { color: .Some(c(COL_CRIMSON_ALERT)), font: font_meta() }
+}
+
+pub fn style_text_ok() -> ui.Style {
+    ui.Style { color: .Some(c(COL_OK)), font: font_meta() }
+}
+
+pub fn style_hairline() -> ui.Style {
+    ui.Style { bg: .Some(c(COL_BORDER)) }
+}
+
+pub fn style_progress_track() -> ui.Style {
+    ui.Style { bg: .Some(c(COL_RAISED)), radius: 1.0 }
+}
+
+pub fn style_progress_fill() -> ui.Style {
+    ui.Style { bg: .Some(c(COL_CRIMSON)), radius: 1.0 }
+}
+
+pub fn style_now_playing_bar() -> ui.Style {
+    ui.Style {
+        bg: .Some(c(COL_SUNKEN))
+        border: .Some(c(COL_CRIMSON))
+        border_w: 1.0
+        pad: ui.Insets.xy(18.0, 10.0)
+    }
+}

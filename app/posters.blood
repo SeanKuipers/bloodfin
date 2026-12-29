@@ -1,0 +1,175 @@
+namespace bloodfin
+
+/// Maximum concurrent GPU poster textures (~9.3 MB total at 180x270 RGBA8).
+pub const MAX_GPU_POSTERS: u64 = 48
+pub const POSTER_TEX_W: u32 = 180
+pub const POSTER_TEX_H: u32 = 270
+
+@derive(Copy)
+pub struct PosterSlot {
+    pub image_id: ui.ImageId
+    pub last_used: u64
+}
+
+pub struct PosterUploadJob {
+    pub key: str
+    pub item_id: str
+    pub tag: str
+    pub encoded: Vec<u8>
+    pub write_disk: bool
+}
+
+/// Bounded LRU GPU texture cache for Jellyfin posters.
+pub struct PosterCache {
+    pub slots: Map<str, PosterSlot>
+    pub requested: Set<str>
+    pub failed: Set<str>
+    pub decode_queue: Vec<PosterUploadJob>
+    pub clock: u64
+}
+
+pub fn PosterCache.new() -> PosterCache {
+    PosterCache {
+        slots: Map.new()
+        requested: Set.new()
+        failed: Set.new()
+        decode_queue: []
+        clock: 1
+    }
+}
+
+pub fn poster_key(item_id: str, tag: str) -> str {
+    "${item_id}:${tag}"
+}
+
+pub fn PosterCache.lookup(cache: PosterCache, item_id: str, tag: str) -> Option<ui.ImageId> {
+    if item_id.is_empty() || tag.is_empty() {
+        return .None
+    }
+    let k = poster_key(item_id, tag)
+    if cache.slots.get_view(k) is .Some(slot) {
+        .Some(slot.image_id)
+    } else {
+        .None
+    }
+}
+
+pub fn PosterCache.mark_requested(mut cache: PosterCache, key: str) -> bool {
+    if cache.slots.contains(key) || cache.requested.contains(key) || cache.failed.contains(key) {
+        return false
+    }
+    let _ = cache.requested.insert(key.clone())
+    true
+}
+
+pub fn PosterCache.enqueue_bytes(
+    mut cache: PosterCache,
+    key: str,
+    item_id: str,
+    tag: str,
+    move bytes: Vec<u8>,
+    write_disk: bool,
+) {
+    if bytes.is_empty() {
+        let _ = cache.requested.remove(key)
+        let _ = cache.failed.insert(key.clone())
+        return
+    }
+    cache.decode_queue.push(PosterUploadJob {
+        key: key.clone()
+        item_id: item_id.clone()
+        tag: tag.clone()
+        encoded: move bytes
+        write_disk
+    })
+}
+
+pub fn PosterCache.mark_failed(mut cache: PosterCache, key: str) {
+    let _ = cache.requested.remove(key)
+    let _ = cache.failed.insert(key.clone())
+}
+
+priv fn evict_oldest_if_full(mut cache: PosterCache, mut sh: ui.Window) needs { ui.WindowHost } {
+    if cache.slots.len() < MAX_GPU_POSTERS {
+        return
+    }
+    let oldest_key = ""
+    let oldest_tick = std.u64.MAX
+    let keys = cache.slots.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        if cache.slots.get_view(k) is .Some(slot) {
+            if slot.last_used < oldest_tick {
+                oldest_tick = slot.last_used
+                oldest_key = k.clone()
+            }
+        }
+    }
+    if !oldest_key.is_empty() {
+        if cache.slots.remove(oldest_key) is .Some(evicted) {
+            sh.release_image(evicted.image_id)
+        }
+    }
+}
+
+/// Decodes and uploads up to `max_per_frame` queued posters to the GPU without stalling frame pacing.
+pub fn PosterCache.process_queue(
+    mut cache: PosterCache,
+    mut sh: ui.Window,
+    max_per_frame: u64,
+) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+    let uploaded_any = false
+    let count = 0u64
+    while count < max_per_frame && !cache.decode_queue.is_empty() {
+        let job = cache.decode_queue.pop() catch { NotFound { .. } => break }
+        count += 1
+        if job.write_disk {
+            let _ = jellyfin.write_cached_poster(job.item_id, job.tag, job.encoded.view_of())
+        }
+        let decoded = try image.decode(job.encoded.view_of(), image.Caps.default())
+        match move decoded {
+            .Ok(raw_img) => {
+                let target_w = POSTER_TEX_W
+                let target_h = POSTER_TEX_H
+                let final_img = if raw_img.w != target_w || raw_img.h != target_h {
+                    (try image.resample(raw_img, target_w, target_h, .Bilinear)).ok() ?? raw_img
+                } else {
+                    raw_img
+                }
+                evict_oldest_if_full(mut cache, mut sh)
+                let id = sh.upload_image(
+                    final_img.pixels.view_of(),
+                    final_img.w.to_u64(),
+                    final_img.h.to_u64(),
+                )
+                let _ = cache.requested.remove(job.key)
+                if !id.is_none() {
+                    cache.clock += 1
+                    cache.slots.insert(job.key, PosterSlot { image_id: id, last_used: cache.clock })
+                    uploaded_any = true
+                } else {
+                    let _ = cache.failed.insert(job.key)
+                }
+            }
+            .Err(_) => {
+                let _ = cache.requested.remove(job.key)
+                let _ = cache.failed.insert(job.key)
+            }
+        }
+    }
+    uploaded_any
+}
+
+pub fn PosterCache.release_all(mut cache: PosterCache, mut sh: ui.Window) needs { ui.WindowHost } {
+    let keys = cache.slots.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        if cache.slots.get_view(k) is .Some(slot) {
+            sh.release_image(slot.image_id)
+        }
+    }
+    cache.slots = Map.new()
+    cache.requested = Set.new()
+    cache.failed = Set.new()
+    cache.decode_queue.clear()
+}

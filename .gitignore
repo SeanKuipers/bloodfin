@@ -1,0 +1,10 @@
+# Compiled binaries & scratch build artifacts
+/bloodfin
+/bloodfin.new
+*.o
+*.a
+*.so
+*.so.*
+*.tmp
+.blood/
+package.lock.tmp

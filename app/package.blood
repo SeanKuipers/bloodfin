@@ -1,0 +1,11 @@
+Package {
+    name: "bloodfin"
+    entry: "bloodfin.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "jellyfin", allow_ffi: true }
+        Dep { name: "player", allow_ffi: true }
+    ]
+}

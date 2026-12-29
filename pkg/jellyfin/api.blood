@@ -1,0 +1,358 @@
+namespace jellyfin
+
+/// Normalize a user-entered server URL: trims whitespace, fixes pasted duplicate schemes,
+/// strips trailing `/`, defaults to `https://`, and returns `""` when no host is present.
+pub fn normalize_base_url(raw: str) -> str {
+    let cur = raw.trim()
+    if cur.is_empty() {
+        return ""
+    }
+    // Strip duplicated schemes caused by pasting a full URL into a prefixed box.
+    loop {
+        if cur.starts_with("https://https://") {
+            cur = cur[8..cur.len()].clone()
+        } else if cur.starts_with("https://http://") {
+            cur = cur[8..cur.len()].clone()
+        } else if cur.starts_with("http://https://") {
+            cur = cur[7..cur.len()].clone()
+        } else if cur.starts_with("http://http://") {
+            cur = cur[7..cur.len()].clone()
+        } else {
+            break
+        }
+    }
+    if cur.ends_with("https://") && cur.len() > 8 {
+        cur = cur[0..(cur.len() - 8)].clone()
+    } else if cur.ends_with("http://") && cur.len() > 7 {
+        cur = cur[0..(cur.len() - 7)].clone()
+    }
+    let with_scheme = if cur.starts_with("https://") || cur.starts_with("http://") {
+        cur
+    } else {
+        "https://${cur}"
+    }
+    let end = with_scheme.len()
+    while end > 0 && with_scheme.byte(end - 1) == '/' {
+        end -= 1
+    }
+    let clean = if end == with_scheme.len() {
+        with_scheme
+    } else {
+        with_scheme[0..end].clone()
+    }
+    // Reject bare scheme with no hostname (e.g. "https://" or "http://").
+    if clean == "https:" || clean == "http:" || clean == "https://" || clean == "http://" {
+        return ""
+    }
+    clean
+}
+
+priv fn hex_digit(n: u8) -> u8 {
+    if n < 10u8 { '0' + n } else { 'A' + (n - 10u8) }
+}
+
+/// Percent-encode a query parameter value (RFC 3986 unreserved characters pass through).
+pub fn url_encode(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 'A' && b <= 'Z')
+            || (b >= 'a' && b <= 'z')
+            || (b >= '0' && b <= '9')
+            || b == '-' || b == '_' || b == '.' || b == '~'
+        if ok {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit(b >> 4u8))
+            out.push_byte(hex_digit(b & 0x0fu8))
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Escape a string for inclusion inside a JSON double-quoted literal.
+pub fn json_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 2)
+    out.push_byte('"')
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        match b {
+            '"' => out.push_str("\\\"")
+            '\\' => out.push_str("\\\\")
+            '\n' => out.push_str("\\n")
+            '\r' => out.push_str("\\r")
+            '\t' => out.push_str("\\t")
+            _ => {
+                if b < 0x20u8 {
+                    out.push_str("\\u00")
+                    out.push_byte(hex_digit(b >> 4u8))
+                    out.push_byte(hex_digit(b & 0x0fu8))
+                } else {
+                    out.push_byte(b)
+                }
+            }
+        }
+    }
+    out.push_byte('"')
+    out.to_str() catch { std.Malformed { .. } => "\"\"" }
+}
+
+/// Build the full Jellyfin `Authorization: MediaBrowser ...` header line.
+pub fn auth_header_line(device_id: str, token: Option<str>) -> str {
+    let base = "Authorization: MediaBrowser Client=\"Bloodfin\", Device=\"Steam Frame\", DeviceId=\"${device_id}\", Version=\"0.1.0\""
+    if token is .Some(tok) {
+        if !tok.is_empty() {
+            return "${base}, Token=\"${tok}\""
+        }
+    }
+    base
+}
+
+pub fn session_auth_header(s: Session) -> str {
+    auth_header_line(s.device_id, .Some(s.access_token.clone()))
+}
+
+pub fn public_info_request(server_url: str, device_id: str) -> RequestSpec {
+    let base = normalize_base_url(server_url)
+    RequestSpec {
+        method: .Get
+        url: "${base}/System/Info/Public"
+        auth_header: auth_header_line(device_id, .None)
+    }
+}
+
+pub fn authenticate_request(credentials: Credentials) -> RequestSpec {
+    let base = normalize_base_url(credentials.server_url)
+    let u = json_escape(credentials.username)
+    let p = json_escape(credentials.password)
+    RequestSpec {
+        method: .Post
+        url: "${base}/Users/AuthenticateByName"
+        auth_header: auth_header_line(credentials.device_id, .None)
+        body: "{\"Username\":${u},\"Pw\":${p}}"
+    }
+}
+
+pub fn quick_connect_initiate_request(server_url: str, device_id: str) -> RequestSpec {
+    let base = normalize_base_url(server_url)
+    RequestSpec {
+        method: .Post
+        url: "${base}/QuickConnect/Initiate"
+        auth_header: auth_header_line(device_id, .None)
+    }
+}
+
+pub fn quick_connect_check_request(server_url: str, device_id: str, secret: str) -> RequestSpec {
+    let base = normalize_base_url(server_url)
+    let sec = url_encode(secret)
+    RequestSpec {
+        method: .Get
+        url: "${base}/QuickConnect/Connect?secret=${sec}"
+        auth_header: auth_header_line(device_id, .None)
+    }
+}
+
+pub fn quick_connect_auth_request(server_url: str, device_id: str, secret: str) -> RequestSpec {
+    let base = normalize_base_url(server_url)
+    let sec = json_escape(secret)
+    RequestSpec {
+        method: .Post
+        url: "${base}/Users/AuthenticateWithQuickConnect"
+        auth_header: auth_header_line(device_id, .None)
+        body: "{\"Secret\":${sec}}"
+    }
+}
+
+pub fn user_views_request(s: Session) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Views"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn resume_request(s: Session, limit: u64) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Items/Resume?Limit=${limit}&MediaTypes=Video&IncludeItemTypes=Movie,Episode&Fields=Overview,MediaSources,UserData&EnableImageTypes=Primary,Backdrop,Thumb"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn next_up_request(s: Session, limit: u64) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Shows/NextUp?UserId=${s.user_id}&Limit=${limit}&Fields=Overview,MediaSources,UserData&EnableImageTypes=Primary,Backdrop,Thumb"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn latest_request(s: Session, parent_id: str, limit: u64) -> RequestSpec {
+    let parent_q = if parent_id.is_empty() { "" } else { "&ParentId=${url_encode(parent_id)}" }
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Items/Latest?Limit=${limit}${parent_q}&IncludeItemTypes=Movie,Series&Fields=Overview,UserData&EnableImageTypes=Primary,Backdrop"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn library_items_request(
+    s: Session,
+    parent_id: str,
+    item_types: str,
+    sort: SortBy,
+    filter: LibraryFilter,
+    start_index: u64,
+    limit: u64,
+) -> RequestSpec {
+    let sort_q = match sort {
+        .Recent => "DateCreated,SortName&SortOrder=Descending"
+        .Title => "SortName&SortOrder=Ascending"
+        .Year => "ProductionYear,SortName&SortOrder=Descending"
+        .Rating => "CommunityRating,SortName&SortOrder=Descending"
+    }
+    let filter_q = match filter {
+        .All => ""
+        .Unwatched => "&Filters=IsUnplayed"
+        .Favorites => "&Filters=IsFavorite"
+    }
+    let parent_q = if parent_id.is_empty() { "" } else { "&ParentId=${url_encode(parent_id)}" }
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Items?Recursive=true&IncludeItemTypes=${item_types}${parent_q}&SortBy=${sort_q}${filter_q}&StartIndex=${start_index}&Limit=${limit}&Fields=Overview,UserData,MediaSources&EnableImageTypes=Primary"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn search_request(s: Session, query: str, limit: u64) -> RequestSpec {
+    let q = url_encode(query)
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Items?SearchTerm=${q}&Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=${limit}&Fields=Overview,UserData&EnableImageTypes=Primary"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn item_detail_request(s: Session, item_id: str) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Items/${url_encode(item_id)}"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn seasons_request(s: Session, series_id: str) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Shows/${url_encode(series_id)}/Seasons?UserId=${s.user_id}&Fields=Overview,UserData"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn episodes_request(s: Session, series_id: str, season_id: str) -> RequestSpec {
+    let season_q = if season_id.is_empty() { "" } else { "&SeasonId=${url_encode(season_id)}" }
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Shows/${url_encode(series_id)}/Episodes?UserId=${s.user_id}${season_q}&Fields=Overview,MediaSources,UserData"
+        auth_header: session_auth_header(s)
+    }
+}
+
+/// Direct-play-first DeviceProfile advertising mpv/FFmpeg/V4L2 codecs on Steam Frame.
+pub fn playback_info_request(s: Session, item_id: str) -> RequestSpec {
+    let body = "{\"UserId\":${json_escape(s.user_id)},\"EnableDirectPlay\":true,\"EnableDirectStream\":true,\"EnableTranscoding\":true,\"AutoOpenLiveStream\":false,\"DeviceProfile\":{\"Name\":\"Bloodfin Steam Frame\",\"MaxStreamingBitrate\":120000000,\"DirectPlayProfiles\":[{\"Container\":\"mkv,mp4,m4v,mov,webm,ts,m2ts,avi,ogv\",\"Type\":\"Video\",\"VideoCodec\":\"h264,hevc,vp9,av1,vp8,mpeg4,mpeg2video\",\"AudioCodec\":\"aac,ac3,eac3,flac,opus,vorbis,mp3,dts,truehd,pcm_s16le,pcm_s24le\"}],\"TranscodingProfiles\":[{\"Container\":\"ts\",\"Type\":\"Video\",\"VideoCodec\":\"h264\",\"AudioCodec\":\"aac\",\"Protocol\":\"hls\"}],\"SubtitleProfiles\":[{\"Format\":\"ass\",\"Method\":\"Embed\"},{\"Format\":\"ssa\",\"Method\":\"Embed\"},{\"Format\":\"srt\",\"Method\":\"Embed\"},{\"Format\":\"subrip\",\"Method\":\"Embed\"},{\"Format\":\"vtt\",\"Method\":\"Embed\"},{\"Format\":\"pgssub\",\"Method\":\"Embed\"},{\"Format\":\"dvdsub\",\"Method\":\"Embed\"},{\"Format\":\"ass\",\"Method\":\"External\"},{\"Format\":\"ssa\",\"Method\":\"External\"},{\"Format\":\"srt\",\"Method\":\"External\"},{\"Format\":\"subrip\",\"Method\":\"External\"},{\"Format\":\"vtt\",\"Method\":\"External\"}]}}"
+    RequestSpec {
+        method: .Post
+        url: "${s.server_url}/Items/${url_encode(item_id)}/PlaybackInfo?UserId=${s.user_id}"
+        auth_header: session_auth_header(s)
+        body
+    }
+}
+
+pub fn media_segments_request(s: Session, item_id: str) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/MediaSegments/${url_encode(item_id)}"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn playback_start_request(s: Session, item_id: str, media_source_id: str, position_ticks: u64) -> RequestSpec {
+    let body = "{\"ItemId\":${json_escape(item_id)},\"MediaSourceId\":${json_escape(media_source_id)},\"PositionTicks\":${position_ticks},\"CanSeek\":true,\"PlayMethod\":\"DirectPlay\"}"
+    RequestSpec {
+        method: .Post
+        url: "${s.server_url}/Sessions/Playing"
+        auth_header: session_auth_header(s)
+        body
+    }
+}
+
+pub fn playback_progress_request(
+    s: Session,
+    item_id: str,
+    media_source_id: str,
+    position_ticks: u64,
+    is_paused: bool,
+) -> RequestSpec {
+    let paused_str = if is_paused { "true" } else { "false" }
+    let body = "{\"ItemId\":${json_escape(item_id)},\"MediaSourceId\":${json_escape(media_source_id)},\"PositionTicks\":${position_ticks},\"IsPaused\":${paused_str},\"CanSeek\":true,\"PlayMethod\":\"DirectPlay\"}"
+    RequestSpec {
+        method: .Post
+        url: "${s.server_url}/Sessions/Playing/Progress"
+        auth_header: session_auth_header(s)
+        body
+    }
+}
+
+pub fn playback_stopped_request(s: Session, item_id: str, media_source_id: str, position_ticks: u64) -> RequestSpec {
+    let body = "{\"ItemId\":${json_escape(item_id)},\"MediaSourceId\":${json_escape(media_source_id)},\"PositionTicks\":${position_ticks}}"
+    RequestSpec {
+        method: .Post
+        url: "${s.server_url}/Sessions/Playing/Stopped"
+        auth_header: session_auth_header(s)
+        body
+    }
+}
+
+pub fn set_played_request(s: Session, item_id: str, played: bool) -> RequestSpec {
+    RequestSpec {
+        method: if played { .Post } else { .Delete }
+        url: "${s.server_url}/Users/${s.user_id}/PlayedItems/${url_encode(item_id)}"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn poster_request(s: Session, item_id: str, tag: str, max_width: u64) -> RequestSpec {
+    let tag_q = if tag.is_empty() { "" } else { "&tag=${url_encode(tag)}" }
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Items/${url_encode(item_id)}/Images/Primary?fillWidth=${max_width}&quality=82${tag_q}"
+        auth_header: session_auth_header(s)
+        max_bytes: 2_097_152
+    }
+}
+
+/// Build the stream URL for mpv, preferring DirectPlay and falling back to server transcoding URL.
+pub fn resolve_stream_url(s: Session, item_id: str, source: MediaSource) -> (str, bool) {
+    if source.supports_direct_play || source.transcoding_url.is_empty() {
+        let ms_q = if source.id.is_empty() { "" } else { "&MediaSourceId=${url_encode(source.id)}" }
+        let url = "${s.server_url}/Videos/${url_encode(item_id)}/stream?Static=true${ms_q}&api_key=${url_encode(s.access_token)}"
+        (url, false)
+    } else if source.transcoding_url.starts_with("http://") || source.transcoding_url.starts_with("https://") {
+        (source.transcoding_url.clone(), true)
+    } else {
+        ("${s.server_url}${source.transcoding_url}", true)
+    }
+}
+
+pub fn resolve_external_subtitle_url(s: Session, stream: MediaStream) -> Option<str> {
+    if !stream.is_external || stream.delivery_url.is_empty() {
+        return .None
+    }
+    if stream.delivery_url.starts_with("http://") || stream.delivery_url.starts_with("https://") {
+        .Some(stream.delivery_url.clone())
+    } else {
+        .Some("${s.server_url}${stream.delivery_url}")
+    }
+}

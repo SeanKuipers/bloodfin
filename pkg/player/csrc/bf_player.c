@@ -1,0 +1,480 @@
+#define _POSIX_C_SOURCE 200809L
+#include <locale.h>
+#include <mpv/client.h>
+#include <mpv/render.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// In-app libmpv playback engine using MPV_RENDER_API_TYPE_SW into a reusable double-buffered
+// 1280x720 RGBA8 frame buffer on a background render thread.
+// Hardware decode (v4l2m2m-copy on Qualcomm iris_decoder), PipeWire audio, and libass subtitles
+// run inside libmpv; Bloodfin's wgpu Vulkan window displays the live texture in-app.
+
+#define BF_VIDEO_W 1280u
+#define BF_VIDEO_H 720u
+#define BF_VIDEO_BYTES ((size_t)BF_VIDEO_W * (size_t)BF_VIDEO_H * 4u)
+
+typedef struct {
+    mpv_handle *mpv;
+    mpv_render_context *render_ctx;
+
+    pthread_t render_thread;
+    bool thread_running;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    bool stop_requested;
+    bool frame_pending;
+
+    uint8_t *buf[2];
+    int front_idx;
+    uint64_t frame_seq;
+
+    bool active;
+    bool paused;
+    bool muted;
+    bool eof_reached;
+    bool hwdec_active;
+    double position_sec;
+    double duration_sec;
+    double volume;
+    int64_t aid;
+    int64_t sid;
+} BfPlayer;
+
+typedef struct {
+    uint8_t active;
+    uint8_t paused;
+    uint8_t eof_reached;
+    uint8_t hwdec_active;
+    uint8_t muted;
+    uint8_t _pad[3];
+    double position_sec;
+    double duration_sec;
+    double volume;
+    int64_t aid;
+    int64_t sid;
+    uint64_t frame_seq;
+} BfPlayerSnapshot;
+
+static char *dup_str(const uint8_t *p, size_t n) {
+    char *s = (char *)malloc(n + 1);
+    if (!s) return NULL;
+    if (n > 0 && p) memcpy(s, p, n);
+    s[n] = 0;
+    return s;
+}
+
+static void on_mpv_render_update(void *ctx) {
+    BfPlayer *p = (BfPlayer *)ctx;
+    if (!p) return;
+    pthread_mutex_lock(&p->mu);
+    p->frame_pending = true;
+    pthread_cond_signal(&p->cv);
+    pthread_mutex_unlock(&p->mu);
+}
+
+static void *render_thread_main(void *arg) {
+    BfPlayer *p = (BfPlayer *)arg;
+    for (;;) {
+        pthread_mutex_lock(&p->mu);
+        while (!p->stop_requested && !p->frame_pending) {
+            pthread_cond_wait(&p->cv, &p->mu);
+        }
+        if (p->stop_requested) {
+            pthread_mutex_unlock(&p->mu);
+            break;
+        }
+        p->frame_pending = false;
+        int back_idx = 1 - p->front_idx;
+        uint8_t *dst = p->buf[back_idx];
+        mpv_render_context *rctx = p->render_ctx;
+        pthread_mutex_unlock(&p->mu);
+
+        if (!rctx || !dst) continue;
+        uint64_t flags = mpv_render_context_update(rctx);
+        if (flags & MPV_RENDER_UPDATE_FRAME) {
+            int size[2] = { (int)BF_VIDEO_W, (int)BF_VIDEO_H };
+            size_t stride = (size_t)BF_VIDEO_W * 4u;
+            mpv_render_param rparams[] = {
+                { MPV_RENDER_PARAM_SW_SIZE, size },
+                { MPV_RENDER_PARAM_SW_FORMAT, (void *)"rgba" },
+                { MPV_RENDER_PARAM_SW_STRIDE, &stride },
+                { MPV_RENDER_PARAM_SW_POINTER, dst },
+                { MPV_RENDER_PARAM_INVALID, NULL }
+            };
+            if (mpv_render_context_render(rctx, rparams) == 0) {
+                pthread_mutex_lock(&p->mu);
+                p->front_idx = back_idx;
+                p->frame_seq++;
+                pthread_mutex_unlock(&p->mu);
+            }
+        }
+    }
+    return NULL;
+}
+
+static void stop_mpv(BfPlayer *p) {
+    if (!p) return;
+    if (p->render_ctx) {
+        mpv_render_context_set_update_callback(p->render_ctx, NULL, NULL);
+    }
+    if (p->thread_running) {
+        pthread_mutex_lock(&p->mu);
+        p->stop_requested = true;
+        pthread_cond_broadcast(&p->cv);
+        pthread_mutex_unlock(&p->mu);
+        pthread_join(p->render_thread, NULL);
+        p->thread_running = false;
+    }
+    if (p->render_ctx) {
+        mpv_render_context_free(p->render_ctx);
+        p->render_ctx = NULL;
+    }
+    if (p->mpv) {
+        mpv_terminate_destroy(p->mpv);
+        p->mpv = NULL;
+    }
+    free(p->buf[0]);
+    free(p->buf[1]);
+    p->buf[0] = NULL;
+    p->buf[1] = NULL;
+    p->active = false;
+    p->paused = false;
+    p->muted = false;
+    p->hwdec_active = false;
+    p->frame_pending = false;
+    p->stop_requested = false;
+}
+
+uint64_t bf_player_create(void) {
+    setlocale(LC_NUMERIC, "C");
+    BfPlayer *p = (BfPlayer *)calloc(1, sizeof(BfPlayer));
+    if (!p) return 0;
+    pthread_mutex_init(&p->mu, NULL);
+    pthread_cond_init(&p->cv, NULL);
+    p->volume = 100.0;
+    p->aid = -1;
+    p->sid = -1;
+    return (uint64_t)(uintptr_t)p;
+}
+
+void bf_player_destroy(uint64_t handle) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p) return;
+    stop_mpv(p);
+    pthread_cond_destroy(&p->cv);
+    pthread_mutex_destroy(&p->mu);
+    free(p);
+}
+
+int32_t bf_player_play(
+    uint64_t handle,
+    const uint8_t *url, size_t url_len,
+    const uint8_t *title, size_t title_len,
+    const uint8_t *auth_header, size_t auth_len,
+    const uint8_t *ext_sub, size_t ext_sub_len,
+    double start_sec,
+    int64_t aid,
+    int64_t sid
+) {
+    (void)title; (void)title_len;
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !url || url_len == 0) return -1;
+
+    stop_mpv(p);
+    setlocale(LC_NUMERIC, "C");
+
+    p->buf[0] = (uint8_t *)calloc(1, BF_VIDEO_BYTES);
+    p->buf[1] = (uint8_t *)calloc(1, BF_VIDEO_BYTES);
+    if (!p->buf[0] || !p->buf[1]) {
+        stop_mpv(p);
+        return -2;
+    }
+    p->front_idx = 0;
+    p->position_sec = start_sec > 0.0 ? start_sec : 0.0;
+    p->duration_sec = 0.0;
+    p->eof_reached = false;
+    p->paused = false;
+    p->muted = false;
+
+    mpv_handle *m = mpv_create();
+    if (!m) {
+        stop_mpv(p);
+        return -3;
+    }
+
+    mpv_set_option_string(m, "config", "no");
+    mpv_set_option_string(m, "vo", "libmpv");
+    mpv_set_option_string(m, "hwdec", "v4l2m2m-copy");
+    mpv_set_option_string(m, "ao", "pipewire");
+    mpv_set_option_string(m, "keep-open", "no");
+    mpv_set_option_string(m, "ytdl", "no");
+    mpv_set_option_string(m, "sub-auto", "no");
+    mpv_set_option_string(m, "sws-scaler", "fast-bilinear");
+    mpv_set_option_string(m, "cache", "yes");
+    mpv_set_option_string(m, "demuxer-max-bytes", "48MiB");
+    mpv_set_option_string(m, "demuxer-max-back-bytes", "16MiB");
+
+    if (auth_header && auth_len > 0) {
+        char *auth_s = dup_str(auth_header, auth_len);
+        if (auth_s) {
+            mpv_node elem;
+            elem.format = MPV_FORMAT_STRING;
+            elem.u.string = auth_s;
+            mpv_node_list list;
+            list.num = 1;
+            list.values = &elem;
+            list.keys = NULL;
+            mpv_node arr;
+            arr.format = MPV_FORMAT_NODE_ARRAY;
+            arr.u.list = &list;
+            mpv_set_option(m, "http-header-fields", MPV_FORMAT_NODE, &arr);
+            free(auth_s);
+        }
+    }
+
+    if (start_sec > 1.0) {
+        char start_buf[64];
+        snprintf(start_buf, sizeof(start_buf), "%.2f", start_sec);
+        mpv_set_option_string(m, "start", start_buf);
+    }
+    if (aid > 0) {
+        char aid_buf[32];
+        snprintf(aid_buf, sizeof(aid_buf), "%lld", (long long)aid);
+        mpv_set_option_string(m, "aid", aid_buf);
+    }
+    if (sid == 0) {
+        mpv_set_option_string(m, "sid", "no");
+    } else if (sid > 0) {
+        char sid_buf[32];
+        snprintf(sid_buf, sizeof(sid_buf), "%lld", (long long)sid);
+        mpv_set_option_string(m, "sid", sid_buf);
+    }
+
+    int rc = mpv_initialize(m);
+    if (rc < 0) {
+        mpv_terminate_destroy(m);
+        stop_mpv(p);
+        return rc;
+    }
+
+    mpv_render_param rparams[] = {
+        { MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_SW },
+        { MPV_RENDER_PARAM_INVALID, NULL }
+    };
+    mpv_render_context *rctx = NULL;
+    rc = mpv_render_context_create(&rctx, m, rparams);
+    if (rc < 0) {
+        mpv_terminate_destroy(m);
+        stop_mpv(p);
+        return rc;
+    }
+
+    p->mpv = m;
+    p->render_ctx = rctx;
+    p->stop_requested = false;
+    p->frame_pending = false;
+    if (pthread_create(&p->render_thread, NULL, render_thread_main, p) != 0) {
+        stop_mpv(p);
+        return -4;
+    }
+    p->thread_running = true;
+    mpv_render_context_set_update_callback(rctx, on_mpv_render_update, p);
+
+    mpv_observe_property(m, 1, "time-pos", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m, 2, "duration", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m, 3, "pause", MPV_FORMAT_FLAG);
+    mpv_observe_property(m, 4, "volume", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m, 5, "aid", MPV_FORMAT_INT64);
+    mpv_observe_property(m, 6, "sid", MPV_FORMAT_INT64);
+    mpv_observe_property(m, 7, "hwdec-current", MPV_FORMAT_STRING);
+    mpv_observe_property(m, 8, "mute", MPV_FORMAT_FLAG);
+
+    char *url_s = dup_str(url, url_len);
+    const char *cmd[] = { "loadfile", url_s, "replace", NULL };
+    rc = mpv_command_async(m, 0, cmd);
+    free(url_s);
+    if (rc < 0) {
+        stop_mpv(p);
+        return rc;
+    }
+
+    if (ext_sub && ext_sub_len > 0) {
+        char *sub_s = dup_str(ext_sub, ext_sub_len);
+        if (sub_s) {
+            const char *sub_cmd[] = { "sub-add", sub_s, "select", NULL };
+            mpv_command_async(m, 0, sub_cmd);
+            free(sub_s);
+        }
+    }
+
+    p->active = true;
+    return 0;
+}
+
+void bf_player_poll(uint64_t handle, BfPlayerSnapshot *out) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    memset(out, 0, sizeof(*out));
+    if (!p) return;
+
+    if (p->mpv) {
+        for (;;) {
+            mpv_event *ev = mpv_wait_event(p->mpv, 0.0);
+            if (!ev || ev->event_id == MPV_EVENT_NONE) break;
+            if (ev->event_id == MPV_EVENT_SHUTDOWN) {
+                stop_mpv(p);
+                break;
+            } else if (ev->event_id == MPV_EVENT_END_FILE) {
+                mpv_event_end_file *ef = (mpv_event_end_file *)ev->data;
+                if (ef && ef->reason == MPV_END_FILE_REASON_EOF) {
+                    p->eof_reached = true;
+                }
+                stop_mpv(p);
+                break;
+            } else if (ev->event_id == MPV_EVENT_PROPERTY_CHANGE) {
+                mpv_event_property *prop = (mpv_event_property *)ev->data;
+                if (!prop || !prop->data) continue;
+                switch (ev->reply_userdata) {
+                    case 1:
+                        if (prop->format == MPV_FORMAT_DOUBLE) p->position_sec = *(double *)prop->data;
+                        break;
+                    case 2:
+                        if (prop->format == MPV_FORMAT_DOUBLE) p->duration_sec = *(double *)prop->data;
+                        break;
+                    case 3:
+                        if (prop->format == MPV_FORMAT_FLAG) p->paused = (*(int *)prop->data) != 0;
+                        break;
+                    case 4:
+                        if (prop->format == MPV_FORMAT_DOUBLE) p->volume = *(double *)prop->data;
+                        break;
+                    case 5:
+                        if (prop->format == MPV_FORMAT_INT64) p->aid = *(int64_t *)prop->data;
+                        break;
+                    case 6:
+                        if (prop->format == MPV_FORMAT_INT64) p->sid = *(int64_t *)prop->data;
+                        break;
+                    case 7:
+                        if (prop->format == MPV_FORMAT_STRING) {
+                            const char *s = *(const char **)prop->data;
+                            p->hwdec_active = (s != NULL && s[0] != 0 && strcmp(s, "no") != 0);
+                        }
+                        break;
+                    case 8:
+                        if (prop->format == MPV_FORMAT_FLAG) p->muted = (*(int *)prop->data) != 0;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+    }
+
+    pthread_mutex_lock(&p->mu);
+    uint64_t seq = p->frame_seq;
+    pthread_mutex_unlock(&p->mu);
+
+    out->active = p->active ? 1 : 0;
+    out->paused = p->paused ? 1 : 0;
+    out->eof_reached = p->eof_reached ? 1 : 0;
+    out->hwdec_active = p->hwdec_active ? 1 : 0;
+    out->muted = p->muted ? 1 : 0;
+    out->position_sec = p->position_sec;
+    out->duration_sec = p->duration_sec;
+    out->volume = p->volume;
+    out->aid = p->aid;
+    out->sid = p->sid;
+    out->frame_seq = seq;
+}
+
+int32_t bf_player_copy_frame(
+    uint64_t handle,
+    uint64_t *last_seq,
+    uint8_t *out, size_t out_cap,
+    uint32_t *out_w,
+    uint32_t *out_h
+) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !last_seq || !out || out_cap < BF_VIDEO_BYTES) return 0;
+
+    pthread_mutex_lock(&p->mu);
+    if (!p->active || !p->buf[p->front_idx] || p->frame_seq == *last_seq) {
+        pthread_mutex_unlock(&p->mu);
+        return 0;
+    }
+    memcpy(out, p->buf[p->front_idx], BF_VIDEO_BYTES);
+    *last_seq = p->frame_seq;
+    pthread_mutex_unlock(&p->mu);
+
+    if (out_w) *out_w = BF_VIDEO_W;
+    if (out_h) *out_h = BF_VIDEO_H;
+    return 1;
+}
+
+void bf_player_toggle_pause(uint64_t handle) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    int next = p->paused ? 0 : 1;
+    mpv_set_property_async(p->mpv, 0, "pause", MPV_FORMAT_FLAG, &next);
+}
+
+void bf_player_seek_abs(uint64_t handle, double sec) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.2f", sec < 0.0 ? 0.0 : sec);
+    const char *cmd[] = { "seek", buf, "absolute", NULL };
+    mpv_command_async(p->mpv, 0, cmd);
+}
+
+void bf_player_seek_rel(uint64_t handle, double delta_sec) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.2f", delta_sec);
+    const char *cmd[] = { "seek", buf, "relative", NULL };
+    mpv_command_async(p->mpv, 0, cmd);
+}
+
+void bf_player_cycle_audio(uint64_t handle) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    const char *cmd[] = { "cycle", "audio", NULL };
+    mpv_command_async(p->mpv, 0, cmd);
+}
+
+void bf_player_cycle_sub(uint64_t handle) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    const char *cmd[] = { "cycle", "sub", NULL };
+    mpv_command_async(p->mpv, 0, cmd);
+}
+
+void bf_player_toggle_mute(uint64_t handle) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    const char *cmd[] = { "cycle", "mute", NULL };
+    mpv_command_async(p->mpv, 0, cmd);
+}
+
+void bf_player_adjust_volume(uint64_t handle, double delta) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    double next = p->volume + delta;
+    if (next < 0.0) next = 0.0;
+    if (next > 130.0) next = 130.0;
+    mpv_set_property_async(p->mpv, 0, "volume", MPV_FORMAT_DOUBLE, &next);
+}
+
+void bf_player_show_osd(uint64_t handle, const uint8_t *msg, size_t msg_len) {
+    (void)handle; (void)msg; (void)msg_len;
+}
+
+void bf_player_stop(uint64_t handle) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p) return;
+    stop_mpv(p);
+}

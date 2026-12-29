@@ -1,0 +1,14 @@
+namespace player
+
+test "snapshot helper predicates match raw flags" {
+    let idle = Snapshot {}
+    assert !idle.is_active()
+    assert !idle.is_paused()
+    assert !idle.is_eof()
+    assert !idle.is_hwdec()
+
+    let live = Snapshot { active: 1u8, paused: 1u8, hwdec_active: 1u8, position_sec: 42.5, duration_sec: 120.0 }
+    assert live.is_active()
+    assert live.is_paused()
+    assert live.is_hwdec()
+}

@@ -1,0 +1,4 @@
+{
+  "lexicon": true,
+  "affine": ["jellyfin.AsyncHttp", "player.Player"]
+}

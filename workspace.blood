@@ -1,0 +1,14 @@
+Workspace {
+    members: [
+        "vendor/ui"
+        "vendor/ui-app"
+        "vendor/ui-authority"
+        "vendor/ui-doc"
+        "vendor/ui-handoff"
+        "vendor/ui-render_plan"
+        "vendor/ui-tokens"
+        "pkg/jellyfin"
+        "pkg/player"
+        "app"
+    ]
+}

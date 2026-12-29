@@ -1,0 +1,310 @@
+namespace jellyfin
+
+priv fn opt_str_safe(c: std.json.Cursor, key: str) -> str {
+    let res = try c.opt_str(key)
+    match res {
+        .Ok(opt) => opt ?? ""
+        .Err(_) => ""
+    }
+}
+
+priv fn opt_u64_safe(c: std.json.Cursor, key: str) -> Option<u64> {
+    let res = try c.opt_u64(key)
+    match res {
+        .Ok(opt) => opt
+        .Err(_) => .None
+    }
+}
+
+priv fn opt_i64_safe(c: std.json.Cursor, key: str) -> Option<i64> {
+    let res = try c.opt_i64(key)
+    match res {
+        .Ok(opt) => opt
+        .Err(_) => .None
+    }
+}
+
+priv fn opt_f64_safe(c: std.json.Cursor, key: str) -> Option<f64> {
+    let res = try c.opt_f64(key)
+    match res {
+        .Ok(opt) => opt
+        .Err(_) => .None
+    }
+}
+
+priv fn opt_bool_safe(c: std.json.Cursor, key: str) -> bool {
+    let res = try c.opt_bool(key)
+    match res {
+        .Ok(opt) => opt ?? false
+        .Err(_) => false
+    }
+}
+
+priv fn first_array_str(c: std.json.Cursor, key: str) -> str {
+    let field_res = try c.opt_field(key)
+    let .Ok(opt_arr) = field_res else { return "" }
+    let .Some(arr) = opt_arr else { return "" }
+    let cur = arr
+    let elem_res = try cur.next_elem()
+    let .Ok(opt_first) = elem_res else { return "" }
+    let .Some(first) = opt_first else { return "" }
+    (try first.as_str()).ok() ?? ""
+}
+
+priv fn resolution_tag(width: u64, height: u64) -> str {
+    if width >= 3800 || height >= 2100 {
+        "4K"
+    } else if width >= 1900 || height >= 1000 {
+        "1080P"
+    } else if width >= 1200 || height >= 700 {
+        "720P"
+    } else if height > 0 {
+        "${height}P"
+    } else {
+        ""
+    }
+}
+
+priv fn uppercase_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'a' && b <= 'z' {
+            out.push_byte(b - 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn parse_stream(c: std.json.Cursor) -> MediaStream {
+    MediaStream {
+        index: opt_i64_safe(c, "Index") ?? -1
+        kind: StreamKind.from_wire(opt_str_safe(c, "Type"))
+        codec: uppercase_ascii(opt_str_safe(c, "Codec"))
+        language: uppercase_ascii(opt_str_safe(c, "Language"))
+        display_title: opt_str_safe(c, "DisplayTitle")
+        width: opt_u64_safe(c, "Width") ?? 0
+        height: opt_u64_safe(c, "Height") ?? 0
+        channels: opt_u64_safe(c, "Channels") ?? 0
+        is_default: opt_bool_safe(c, "IsDefault")
+        is_forced: opt_bool_safe(c, "IsForced")
+        is_external: opt_bool_safe(c, "IsExternal")
+        delivery_url: opt_str_safe(c, "DeliveryUrl")
+    }
+}
+
+priv fn parse_media_source(c: std.json.Cursor) -> MediaSource {
+    let streams: Vec<MediaStream> = []
+    let ms_field = try c.opt_field("MediaStreams")
+    if ms_field is .Ok(.Some(arr)) {
+        let cur = arr
+        loop {
+            let next_res = try cur.next_elem()
+            let .Ok(.Some(elem)) = next_res else { break }
+            streams.push(parse_stream(elem))
+        }
+    }
+    MediaSource {
+        id: opt_str_safe(c, "Id")
+        container: uppercase_ascii(opt_str_safe(c, "Container"))
+        size_bytes: opt_u64_safe(c, "Size") ?? 0
+        bitrate: opt_u64_safe(c, "Bitrate") ?? 0
+        supports_direct_play: opt_bool_safe(c, "SupportsDirectPlay")
+        supports_direct_stream: opt_bool_safe(c, "SupportsDirectStream")
+        transcoding_url: opt_str_safe(c, "TranscodingUrl")
+        streams
+    }
+}
+
+priv fn parse_item_cursor(c: std.json.Cursor) -> MediaItem {
+    let primary_tag = ""
+    let img_tags = try c.opt_field("ImageTags")
+    if img_tags is .Ok(.Some(tags)) {
+        primary_tag = opt_str_safe(tags, "Primary")
+    }
+
+    let playback_pos = 0u64
+    let played = false
+    let is_fav = false
+    let unplayed = 0u64
+    let ud_res = try c.opt_field("UserData")
+    if ud_res is .Ok(.Some(ud)) {
+        playback_pos = opt_u64_safe(ud, "PlaybackPositionTicks") ?? 0
+        played = opt_bool_safe(ud, "Played")
+        is_fav = opt_bool_safe(ud, "IsFavorite")
+        unplayed = opt_u64_safe(ud, "UnplayedItemCount") ?? 0
+    }
+
+    let video_codec = ""
+    let video_res = ""
+    let audio_sum = ""
+    let sources_res = try c.opt_field("MediaSources")
+    if sources_res is .Ok(.Some(arr)) {
+        let cur = arr
+        let first_res = try cur.next_elem()
+        if first_res is .Ok(.Some(first_src)) {
+            let src = parse_media_source(first_src)
+            for st in src.streams {
+                if st.kind == .Video && video_codec.is_empty() {
+                    video_codec = st.codec.clone()
+                    video_res = resolution_tag(st.width, st.height)
+                } else if st.kind == .Audio && audio_sum.is_empty() {
+                    let ch = if st.channels == 6 {
+                        " 5.1"
+                    } else if st.channels == 8 {
+                        " 7.1"
+                    } else if st.channels == 2 {
+                        " 2.0"
+                    } else {
+                        ""
+                    }
+                    audio_sum = "${st.codec}${ch}"
+                }
+            }
+        }
+    }
+
+    MediaItem {
+        id: opt_str_safe(c, "Id")
+        name: opt_str_safe(c, "Name")
+        kind: ItemKind.from_wire(opt_str_safe(c, "Type"))
+        overview: opt_str_safe(c, "Overview")
+        tagline: first_array_str(c, "Taglines")
+        production_year: opt_u64_safe(c, "ProductionYear")
+        official_rating: opt_str_safe(c, "OfficialRating")
+        community_rating: opt_f64_safe(c, "CommunityRating")
+        runtime_ticks: opt_u64_safe(c, "RunTimeTicks") ?? 0
+        playback_position_ticks: playback_pos
+        played
+        is_favorite: is_fav
+        unplayed_count: unplayed
+        series_id: opt_str_safe(c, "SeriesId")
+        series_name: opt_str_safe(c, "SeriesName")
+        season_id: opt_str_safe(c, "SeasonId")
+        parent_index: opt_u64_safe(c, "ParentIndexNumber")
+        index_number: opt_u64_safe(c, "IndexNumber")
+        primary_image_tag: primary_tag
+        backdrop_image_tag: first_array_str(c, "BackdropImageTags")
+        series_primary_image_tag: opt_str_safe(c, "SeriesPrimaryImageTag")
+        video_codec
+        video_resolution: video_res
+        audio_summary: audio_sum
+    }
+}
+
+pub fn parse_server_info(bytes: [u8]) -> ServerInfo fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let _ = c.kind()?
+    ServerInfo {
+        server_name: opt_str_safe(c, "ServerName")
+        version: opt_str_safe(c, "Version")
+        id: opt_str_safe(c, "Id")
+    }
+}
+
+pub fn parse_auth_response(server_url: str, device_id: str, bytes: [u8]) -> Session fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let token = c.field("AccessToken")?.as_str()?
+    let user = c.field("User")?
+    let user_id = user.field("Id")?.as_str()?
+    let username = opt_str_safe(user, "Name")
+    Session {
+        server_url: normalize_base_url(server_url)
+        user_id
+        username
+        access_token: token
+        device_id: device_id.clone()
+    }
+}
+
+pub fn parse_quick_connect(bytes: [u8]) -> QuickConnectState fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let _ = c.kind()?
+    QuickConnectState {
+        secret: opt_str_safe(c, "Secret")
+        code: opt_str_safe(c, "Code")
+        authenticated: opt_bool_safe(c, "Authenticated")
+    }
+}
+
+pub fn parse_library_views(bytes: [u8]) -> Vec<LibraryView> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let views: Vec<LibraryView> = []
+    if c.opt_field("Items")? is .Some(arr) {
+        let cur = arr
+        loop {
+            let .Some(elem) = cur.next_elem()? else { break }
+            let id = opt_str_safe(elem, "Id")
+            let name = opt_str_safe(elem, "Name")
+            let ctype = opt_str_safe(elem, "CollectionType")
+            if !id.is_empty() {
+                views.push(LibraryView { id, name, collection_type: ctype })
+            }
+        }
+    }
+    views
+}
+
+/// Parses either `{ "Items": [...], "TotalRecordCount": N }` or a bare `[...]` array.
+pub fn parse_items_envelope(bytes: [u8]) -> (Vec<MediaItem>, u64) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let items: Vec<MediaItem> = []
+    let kind = c.kind()?
+    if kind == .Array {
+        let cur = c
+        loop {
+            let .Some(elem) = cur.next_elem()? else { break }
+            items.push(parse_item_cursor(elem))
+        }
+        return (move items, items.len())
+    }
+    let total = opt_u64_safe(c, "TotalRecordCount") ?? 0
+    if c.opt_field("Items")? is .Some(arr) {
+        let cur = arr
+        loop {
+            let .Some(elem) = cur.next_elem()? else { break }
+            items.push(parse_item_cursor(elem))
+        }
+    }
+    let count = if total > 0 { total } else { items.len() }
+    (move items, count)
+}
+
+pub fn parse_item(bytes: [u8]) -> MediaItem fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let _ = c.kind()?
+    parse_item_cursor(c)
+}
+
+pub fn parse_playback_info(bytes: [u8]) -> Vec<MediaSource> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let sources: Vec<MediaSource> = []
+    if c.opt_field("MediaSources")? is .Some(arr) {
+        let cur = arr
+        loop {
+            let .Some(elem) = cur.next_elem()? else { break }
+            sources.push(parse_media_source(elem))
+        }
+    }
+    sources
+}
+
+pub fn parse_media_segments(bytes: [u8]) -> Vec<MediaSegment> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let out: Vec<MediaSegment> = []
+    if c.opt_field("Items")? is .Some(arr) {
+        let cur = arr
+        loop {
+            let .Some(elem) = cur.next_elem()? else { break }
+            let kind = SegmentKind.from_wire(opt_str_safe(elem, "Type"))
+            let start_ticks = opt_u64_safe(elem, "StartTicks") ?? 0
+            let end_ticks = opt_u64_safe(elem, "EndTicks") ?? 0
+            if end_ticks > start_ticks {
+                out.push(MediaSegment { kind, start_ticks, end_ticks })
+            }
+        }
+    }
+    out
+}

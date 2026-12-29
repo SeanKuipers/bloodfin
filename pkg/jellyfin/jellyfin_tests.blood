@@ -1,0 +1,80 @@
+namespace jellyfin
+
+test "normalize_base_url defaults to https and strips trailing slashes" {
+    assert normalize_base_url("media.example.com/") == "https://media.example.com"
+    assert normalize_base_url("  https://jf.local:8920/// ") == "https://jf.local:8920"
+    assert normalize_base_url("http://192.168.1.5:8096/") == "http://192.168.1.5:8096"
+    assert normalize_base_url("https://https://media.example.com/jellyfin/") == "https://media.example.com/jellyfin"
+    assert normalize_base_url("https://") == ""
+    assert normalize_base_url("   ") == ""
+}
+
+test "url_encode escapes spaces and reserved punctuation" {
+    assert url_encode("dune part two") == "dune%20part%20two"
+    assert url_encode("a&b=c") == "a%26b%3Dc"
+}
+
+test "json_escape quotes and escapes control characters" {
+    assert json_escape("hello \"world\"\n") == "\"hello \\\"world\\\"\\n\""
+}
+
+test "format helpers render tabular timecodes and episode badges" {
+    assert format_timecode(65.0) == "01:05"
+    assert format_timecode(3661.0) == "01:01:01"
+    assert format_runtime_short(68_400_000_000) == "1h 54m"
+    assert format_episode_code(.Some(2), .Some(5)) == "S02E05"
+    assert format_rating(8.36) == "8.4"
+}
+
+test "parse_items_envelope extracts movies, episodes, userdata, and stream codecs" {
+    let sample = r#"{
+        "TotalRecordCount": 42,
+        "Items": [
+            {
+                "Id": "m1",
+                "Name": "Blade Runner 2049",
+                "Type": "Movie",
+                "ProductionYear": 2017,
+                "OfficialRating": "R",
+                "CommunityRating": 8.0,
+                "RunTimeTicks": 98400000000,
+                "Overview": "A young blade runner discovers a secret.",
+                "ImageTags": { "Primary": "tag123" },
+                "UserData": { "PlaybackPositionTicks": 24600000000, "Played": false, "IsFavorite": true },
+                "MediaSources": [
+                    {
+                        "Id": "src1",
+                        "Container": "mkv",
+                        "SupportsDirectPlay": true,
+                        "MediaStreams": [
+                            { "Index": 0, "Type": "Video", "Codec": "hevc", "Width": 3840, "Height": 2160 },
+                            { "Index": 1, "Type": "Audio", "Codec": "eac3", "Channels": 6, "Language": "eng" }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }"#
+    let (items, total) = parse_items_envelope(std.bytes.of_str(sample))?
+    assert total == 42
+    assert items.len() == 1
+    assert items[0].name == "Blade Runner 2049"
+    assert items[0].kind == .Movie
+    assert items[0].video_codec == "HEVC"
+    assert items[0].video_resolution == "4K"
+    assert items[0].audio_summary == "EAC3 5.1"
+    assert items[0].is_favorite
+    assert items[0].primary_image_tag == "tag123"
+}
+
+test "parse_quick_connect and parse_media_segments decode cleanly" {
+    let qc = parse_quick_connect(std.bytes.of_str(r#"{"Secret":"sec1","Code":"482910","Authenticated":false}"#))?
+    assert qc.secret == "sec1"
+    assert qc.code == "482910"
+    assert !qc.authenticated
+
+    let segs = parse_media_segments(std.bytes.of_str(r#"{"Items":[{"Type":"Intro","StartTicks":100000000,"EndTicks":900000000}]}"#))?
+    assert segs.len() == 1
+    assert segs[0].kind == .Intro
+    assert segs[0].end_ticks == 900_000_000
+}

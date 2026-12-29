@@ -1,0 +1,173 @@
+namespace player
+
+pub const VIDEO_WIDTH: u64 = 1280
+pub const VIDEO_HEIGHT: u64 = 720
+pub const VIDEO_FRAME_BYTES: u64 = 3_686_400
+
+@repr(C)
+@derive(Copy)
+pub struct Snapshot {
+    pub active: u8 = 0
+    pub paused: u8 = 0
+    pub eof_reached: u8 = 0
+    pub hwdec_active: u8 = 0
+    pub muted: u8 = 0
+    priv _pad0: u8 = 0
+    priv _pad1: u8 = 0
+    priv _pad2: u8 = 0
+    pub position_sec: f64 = 0.0
+    pub duration_sec: f64 = 0.0
+    pub volume: f64 = 100.0
+    pub aid: i64 = -1
+    pub sid: i64 = -1
+    pub frame_seq: u64 = 0
+}
+
+pub fn Snapshot.idle() -> Snapshot { Snapshot {} }
+pub fn Snapshot.starting(position_sec: f64, duration_sec: f64, hwdec_active: bool) -> Snapshot {
+    Snapshot {
+        active: 1u8
+        hwdec_active: if hwdec_active { 1u8 } else { 0u8 }
+        position_sec
+        duration_sec
+    }
+}
+pub fn Snapshot.is_active(s: Snapshot) -> bool { s.active != 0u8 }
+pub fn Snapshot.is_paused(s: Snapshot) -> bool { s.paused != 0u8 }
+pub fn Snapshot.is_eof(s: Snapshot) -> bool { s.eof_reached != 0u8 }
+pub fn Snapshot.is_hwdec(s: Snapshot) -> bool { s.hwdec_active != 0u8 }
+pub fn Snapshot.is_muted(s: Snapshot) -> bool { s.muted != 0u8 }
+
+extern service MpvSys {
+    fn create() -> u64 = "bf_player_create"
+    fn destroy(handle: u64) = "bf_player_destroy"
+    fn play(
+        handle: u64,
+        url: [u8],
+        title: [u8],
+        auth_header: [u8],
+        ext_sub: [u8],
+        start_sec: f64,
+        aid: i64,
+        sid: i64,
+    ) -> i32 = "bf_player_play"
+    fn poll(handle: u64, mut out: Snapshot) = "bf_player_poll"
+    fn copy_frame(
+        handle: u64,
+        mut last_seq: u64,
+        mut out: [u8],
+        mut out_w: u32,
+        mut out_h: u32,
+    ) -> i32 = "bf_player_copy_frame"
+    fn toggle_pause(handle: u64) = "bf_player_toggle_pause"
+    fn seek_abs(handle: u64, sec: f64) = "bf_player_seek_abs"
+    fn seek_rel(handle: u64, delta_sec: f64) = "bf_player_seek_rel"
+    fn cycle_audio(handle: u64) = "bf_player_cycle_audio"
+    fn cycle_sub(handle: u64) = "bf_player_cycle_sub"
+    fn toggle_mute(handle: u64) = "bf_player_toggle_mute"
+    fn adjust_volume(handle: u64, delta: f64) = "bf_player_adjust_volume"
+    fn show_osd(handle: u64, msg: [u8]) = "bf_player_show_osd"
+    fn stop(handle: u64) = "bf_player_stop"
+}
+
+/// Handle to Bloodfin's in-app `libmpv` video player (V4L2 HW decode + PipeWire + libass -> RGBA8 texture).
+pub struct Player {
+    priv handle: u64
+}
+
+pub struct LaunchOptions {
+    pub url: str
+    pub title: str
+    pub auth_header: str = ""
+    pub external_sub_url: str = ""
+    pub start_sec: f64 = 0.0
+    /// 1-based mpv audio track index, or `-1` for auto.
+    pub aid: i64 = -1
+    /// 1-based mpv subtitle track index, `0` for disabled, or `-1` for auto.
+    pub sid: i64 = -1
+}
+
+pub fn Player.open() -> Player needs { MpvSys } {
+    Player { handle: MpvSys.create() }
+}
+
+pub fn Player.close(mut p: Player) needs { MpvSys } {
+    if p.handle != 0 {
+        MpvSys.destroy(p.handle)
+        p.handle = 0
+    }
+}
+
+pub fn Player.play(p: Player, options: LaunchOptions) -> i32 needs { MpvSys } {
+    if p.handle == 0 {
+        return -1
+    }
+    MpvSys.play(
+        p.handle,
+        std.bytes.of_str(options.url),
+        std.bytes.of_str(options.title),
+        std.bytes.of_str(options.auth_header),
+        std.bytes.of_str(options.external_sub_url),
+        options.start_sec,
+        options.aid,
+        options.sid,
+    )
+}
+
+pub fn Player.poll(p: Player) -> Snapshot needs { MpvSys } {
+    let snap = Snapshot {}
+    if p.handle != 0 {
+        MpvSys.poll(p.handle, mut snap)
+    }
+    snap
+}
+
+/// Copies the latest decoded RGBA8 video frame into `out` when newer than `last_seq`.
+pub fn Player.copy_frame(
+    p: Player,
+    mut last_seq: u64,
+    mut out: [u8],
+    mut out_w: u32,
+    mut out_h: u32,
+) -> bool needs { MpvSys } {
+    if p.handle == 0 {
+        return false
+    }
+    MpvSys.copy_frame(p.handle, mut last_seq, mut out, mut out_w, mut out_h) != 0
+}
+
+pub fn Player.toggle_pause(p: Player) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.toggle_pause(p.handle) }
+}
+
+pub fn Player.seek_abs(p: Player, sec: f64) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.seek_abs(p.handle, sec) }
+}
+
+pub fn Player.seek_rel(p: Player, delta_sec: f64) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.seek_rel(p.handle, delta_sec) }
+}
+
+pub fn Player.cycle_audio(p: Player) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.cycle_audio(p.handle) }
+}
+
+pub fn Player.cycle_sub(p: Player) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.cycle_sub(p.handle) }
+}
+
+pub fn Player.toggle_mute(p: Player) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.toggle_mute(p.handle) }
+}
+
+pub fn Player.adjust_volume(p: Player, delta: f64) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.adjust_volume(p.handle, delta) }
+}
+
+pub fn Player.show_osd(p: Player, msg: str) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.show_osd(p.handle, std.bytes.of_str(msg)) }
+}
+
+pub fn Player.stop(p: Player) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.stop(p.handle) }
+}

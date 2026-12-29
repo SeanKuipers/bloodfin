@@ -1,0 +1,178 @@
+namespace jellyfin
+
+@repr(C)
+@derive(Copy)
+priv struct RawPeek {
+    id: u64 = 0
+    tag: u32 = 0
+    status: i32 = 0
+    body_len: u64 = 0
+    err_len: u64 = 0
+}
+
+extern service CurlSys {
+    fn pool_open() -> u64 = "bf_http_pool_open"
+    fn pool_close(handle: u64) = "bf_http_pool_close"
+    fn submit(
+        handle: u64,
+        tag: u32,
+        method: u32,
+        url: [u8],
+        auth: [u8],
+        body: [u8],
+        max_bytes: u64,
+    ) -> u64 = "bf_http_submit"
+    fn peek_done(handle: u64, mut out: RawPeek) -> i32 = "bf_http_peek_done"
+    fn pop_done(handle: u64, mut body: [u8], mut err: [u8]) -> u64 = "bf_http_pop_done"
+    fn pending_count(handle: u64) -> u64 = "bf_http_pending_count"
+}
+
+/// Completed asynchronous HTTP result returned to the UI loop.
+pub struct CompletedRequest {
+    pub id: u64
+    pub tag: u32
+    pub status: i32
+    pub body: Vec<u8>
+    pub error: str
+}
+
+/// Non-blocking 4-thread libcurl HTTPS worker pool.
+pub struct AsyncHttp {
+    priv handle: u64
+}
+
+pub fn AsyncHttp.open() -> AsyncHttp needs { CurlSys } {
+    AsyncHttp { handle: CurlSys.pool_open() }
+}
+
+pub fn AsyncHttp.close(mut pool: AsyncHttp) needs { CurlSys } {
+    if pool.handle != 0 {
+        CurlSys.pool_close(pool.handle)
+        pool.handle = 0
+    }
+}
+
+pub fn AsyncHttp.submit(pool: AsyncHttp, tag: u32, req: RequestSpec) -> u64 needs { CurlSys } {
+    if pool.handle == 0 {
+        return 0
+    }
+    let method_code = match req.method {
+        .Get => 0u32
+        .Post => 1u32
+        .Delete => 2u32
+    }
+    let url_b = std.bytes.of_str(req.url)
+    let auth_b = std.bytes.of_str(req.auth_header)
+    let body_b = std.bytes.of_str(req.body)
+    CurlSys.submit(pool.handle, tag, method_code, url_b, auth_b, body_b, req.max_bytes)
+}
+
+pub fn AsyncHttp.poll(pool: AsyncHttp) -> Option<CompletedRequest> needs { CurlSys } {
+    if pool.handle == 0 {
+        return .None
+    }
+    let peek = RawPeek {}
+    if CurlSys.peek_done(pool.handle, mut peek) == 0 {
+        return .None
+    }
+    let body = Vec.filled<u8>(peek.body_len, 0u8)
+    let err_buf = Vec.filled<u8>(peek.err_len, 0u8)
+    let _ = CurlSys.pop_done(pool.handle, mut body, mut err_buf)
+    let err_str = if peek.err_len > 0 {
+        std.text.from_utf8(err_buf) catch { std.Malformed { .. } => "HTTP transport error" }
+    } else {
+        ""
+    }
+    .Some(CompletedRequest {
+        id: peek.id
+        tag: peek.tag
+        status: peek.status
+        body: move body
+        error: err_str
+    })
+}
+
+pub fn AsyncHttp.pending(pool: AsyncHttp) -> u64 needs { CurlSys } {
+    if pool.handle == 0 { 0 } else { CurlSys.pending_count(pool.handle) }
+}
+
+/// Config and poster disk cache helpers under `~/.config/bloodfin` and `~/.cache/bloodfin`.
+pub fn config_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/home/steamos"
+    std.path.join(home, ".config/bloodfin")
+}
+
+pub fn cache_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/home/steamos"
+    std.path.join(home, ".cache/bloodfin/posters")
+}
+
+pub fn load_config() -> AppConfig needs { std.sys.Env, std.sys.Fs } {
+    let path = std.path.join(config_dir(), "config.json")
+    let has_file = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !has_file {
+        return AppConfig { device_id: default_device_id() }
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => "{}"
+        std.Malformed { .. } => "{}"
+    }
+    let cfg = std.json.decode<AppConfig>(text) catch { std.json.Bad { .. } => AppConfig {} }
+    if cfg.device_id.is_empty() {
+        AppConfig { device_id: default_device_id(), ..cfg }
+    } else {
+        cfg
+    }
+}
+
+pub fn save_config(config: AppConfig) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = config_dir()
+    let dir_ok = (try std.sys.Fs.make_dir_all(dir)).is_ok()
+    if !dir_ok {
+        return false
+    }
+    let path = std.path.join(dir, "config.json")
+    let json = std.json.encode(config)
+    (try std.sys.write_text(path, json)).is_ok()
+}
+
+priv fn default_device_id() -> str {
+    "bloodfin-steamframe-aarch64"
+}
+
+priv fn safe_cache_key(item_id: str, tag: str) -> str {
+    let raw = "${item_id}_${tag}"
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        let ok = (b >= 'A' && b <= 'Z')
+            || (b >= 'a' && b <= 'z')
+            || (b >= '0' && b <= '9')
+            || b == '_' || b == '-'
+        out.push_byte(if ok { b } else { '_' })
+    }
+    out.to_str() catch { std.Malformed { .. } => "poster" }
+}
+
+pub fn read_cached_poster(item_id: str, tag: str) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs } {
+    let path = std.path.join(cache_dir(), "${safe_cache_key(item_id, tag)}.img")
+    let has_file = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !has_file {
+        return .None
+    }
+    (try std.sys.Fs.read(path)).ok()
+}
+
+pub fn write_cached_poster(item_id: str, tag: str, bytes: [u8]) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = cache_dir()
+    let dir_ok = (try std.sys.Fs.make_dir_all(dir)).is_ok()
+    if !dir_ok {
+        return false
+    }
+    let path = std.path.join(dir, "${safe_cache_key(item_id, tag)}.img")
+    let owned: Vec<u8> = []
+    for i in 0..bytes.len() {
+        owned.push(bytes[i])
+    }
+    (try std.sys.Fs.write(path, owned)).is_ok()
+}

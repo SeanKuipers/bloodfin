@@ -1,0 +1,326 @@
+namespace bloodfin
+
+@derive(Copy, Eq, Show)
+pub enum Tab {
+    Home
+    Movies
+    Shows
+    Search
+}
+
+@derive(Copy, Eq, Show)
+pub enum Screen {
+    Connect
+    Home
+    Movies
+    Shows
+    Search
+    Detail
+    Player
+}
+
+pub enum PendingKind {
+    ServerPing
+    Login
+    QuickConnectInit
+    QuickConnectPoll
+    QuickConnectAuth
+    UserViews
+    HomeResume
+    HomeNextUp
+    HomeLatestMovies
+    HomeLatestShows
+    MoviesPage
+    ShowsPage
+    SearchResults
+    ItemDetail
+    SeriesSeasons
+    SeasonEpisodes { season_id: str }
+    PlaybackInfo { item_id: str, title: str, start_sec: f64 }
+    MediaSegments { item_id: str }
+    Poster { key: str, item_id: str, tag: str }
+    FireAndForget
+}
+
+pub struct NowPlaying {
+    pub item_id: str = ""
+    pub title: str = ""
+    pub media_source_id: str = ""
+    pub snapshot: player.Snapshot = player.Snapshot.idle()
+    pub segments: Vec<jellyfin.MediaSegment> = []
+    pub last_report_ns: u64 = 0
+    pub was_paused: bool = false
+}
+
+pub fn NowPlaying.active_intro_end_sec(np: NowPlaying) -> Option<f64> {
+    if !np.snapshot.is_active() {
+        return .None
+    }
+    let pos_ticks = jellyfin.seconds_to_ticks(np.snapshot.position_sec)
+    for seg in np.segments {
+        if seg.kind == .Intro && pos_ticks >= seg.start_ticks && pos_ticks < seg.end_ticks {
+            return .Some(jellyfin.ticks_to_seconds(seg.end_ticks))
+        }
+    }
+    .None
+}
+
+pub enum Msg {
+    // Login / Connect
+    SetServerUrl { value: str }
+    SetUsername { value: str }
+    SetPassword { value: str }
+    SubmitLogin
+    StartQuickConnect
+    CancelQuickConnect
+    SignOut
+
+    // Navigation
+    SelectTab { tab: Tab }
+    GoBack
+    RefreshHome
+
+    // Library controls
+    SetMoviesSort { sort: jellyfin.SortBy }
+    SetMoviesFilter { filter: jellyfin.LibraryFilter }
+    MoviesPrevPage
+    MoviesNextPage
+    SetShowsSort { sort: jellyfin.SortBy }
+    SetShowsFilter { filter: jellyfin.LibraryFilter }
+    ShowsPrevPage
+    ShowsNextPage
+
+    // Search
+    SetSearchQuery { value: str }
+    RunSearch
+
+    // Item & Detail actions
+    OpenItem { item_id: str, kind: jellyfin.ItemKind }
+    SelectSeason { index: u64 }
+    SelectAudioStream { index: i64 }
+    SelectSubtitleStream { index: i64 }
+    PlayCurrent { resume: bool }
+    PlayItemDirect { item_id: str, title: str, resume_ticks: u64 }
+    TogglePlayedCurrent
+
+    // Player controls (in-app single-window cinema view)
+    OpenPlayerView
+    ExitPlayer
+    PlayerFullscreen
+    PlayerTogglePause
+    PlayerSeekRel { delta_sec: f64 }
+    PlayerSkipIntro { end_sec: f64 }
+    PlayerCycleAudio
+    PlayerCycleSub
+    PlayerToggleMute
+    PlayerVolumeRel { delta: f64 }
+    PlayerStop
+
+    // App lifecycle
+    Quit
+}
+
+pub struct AppState {
+    pub screen: Screen = .Connect
+    pub prev_screen: Screen = .Home
+    pub demo_mode: bool = false
+
+    // Connection / Login form
+    pub server_url: str = ""
+    pub username: str = ""
+    pub password: str = ""
+    pub device_id: str = "bloodfin-steamframe-aarch64"
+    pub status_line: str = ""
+    pub error_line: str = ""
+    pub busy: bool = false
+
+    // Quick Connect
+    pub qc_active: bool = false
+    pub qc_code: str = ""
+    pub qc_secret: str = ""
+    pub qc_last_poll_ns: u64 = 0
+
+    // Active session
+    pub session: Option<jellyfin.Session> = .None
+    pub movies_view_id: str = ""
+    pub shows_view_id: str = ""
+
+    // Home rows
+    pub resume_items: Vec<jellyfin.MediaItem> = []
+    pub next_up_items: Vec<jellyfin.MediaItem> = []
+    pub latest_movies: Vec<jellyfin.MediaItem> = []
+    pub latest_shows: Vec<jellyfin.MediaItem> = []
+
+    // Movies library
+    pub movies_items: Vec<jellyfin.MediaItem> = []
+    pub movies_total: u64 = 0
+    pub movies_page: u64 = 0
+    pub movies_sort: jellyfin.SortBy = .Recent
+    pub movies_filter: jellyfin.LibraryFilter = .All
+
+    // TV Shows library
+    pub shows_items: Vec<jellyfin.MediaItem> = []
+    pub shows_total: u64 = 0
+    pub shows_page: u64 = 0
+    pub shows_sort: jellyfin.SortBy = .Recent
+    pub shows_filter: jellyfin.LibraryFilter = .All
+
+    // Search
+    pub search_query: str = ""
+    pub search_items: Vec<jellyfin.MediaItem> = []
+
+    // Detail view
+    pub detail_item: Option<jellyfin.MediaItem> = .None
+    pub detail_sources: Vec<jellyfin.MediaSource> = []
+    pub selected_audio_idx: i64 = -1
+    pub selected_sub_idx: i64 = -1
+    pub detail_seasons: Vec<jellyfin.MediaItem> = []
+    pub selected_season_ix: u64 = 0
+    pub detail_episodes: Vec<jellyfin.MediaItem> = []
+
+    // Playback (in-app external texture slot 1)
+    pub now_playing: NowPlaying = NowPlaying {}
+    pub player_return_screen: Screen = .Home
+    pub video_uploaded: bool = false
+    pub video_frame_seq: u64 = 0
+    pub needs_clear_video: bool = false
+
+    // GPU poster cache & async request routing
+    pub posters: PosterCache = PosterCache.new()
+    pub pending: Map<u64, PendingKind> = Map.new()
+    pub needs_poster_scan: bool = false
+    pub needs_release_posters: bool = false
+    pub dirty: bool = true
+}
+
+pub fn AppState.new_demo() -> AppState {
+    let s = AppState {
+        screen: .Home
+        demo_mode: true
+        server_url: "https://media.local"
+        username: "steamos"
+        status_line: "CONNECTED  https://media.local"
+        session: .Some(jellyfin.Session {
+            server_url: "https://media.local"
+            user_id: "demo-user"
+            username: "steamos"
+            access_token: "demo-token"
+            device_id: "bloodfin-steamframe-aarch64"
+        })
+    }
+    s.resume_items.push(jellyfin.MediaItem {
+        id: "m1"
+        name: "Blade Runner 2049"
+        kind: .Movie
+        production_year: .Some(2017)
+        official_rating: "R"
+        community_rating: .Some(8.0)
+        runtime_ticks: 98_400_000_000
+        playback_position_ticks: 38_200_000_000
+        overview: "Officer K unearths a long-buried secret that could plunge what remains of society into chaos."
+        video_codec: "HEVC"
+        video_resolution: "4K"
+        audio_summary: "EAC3 5.1"
+    })
+    s.resume_items.push(jellyfin.MediaItem {
+        id: "m2"
+        name: "Dune: Part Two"
+        kind: .Movie
+        production_year: .Some(2024)
+        official_rating: "PG-13"
+        community_rating: .Some(8.5)
+        runtime_ticks: 99_600_000_000
+        playback_position_ticks: 61_000_000_000
+        overview: "Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators."
+        video_codec: "AV1"
+        video_resolution: "4K"
+        audio_summary: "OPUS 5.1"
+    })
+    s.next_up_items.push(jellyfin.MediaItem {
+        id: "e1"
+        name: "The Heist"
+        kind: .Episode
+        series_id: "s1"
+        series_name: "Andor"
+        parent_index: .Some(1)
+        index_number: .Some(6)
+        runtime_ticks: 31_800_000_000
+        overview: "With cover from a spectacular local festival, the Aldhani mission reaches a point of no return."
+        video_codec: "HEVC"
+        video_resolution: "4K"
+        audio_summary: "EAC3 5.1"
+    })
+    s.next_up_items.push(jellyfin.MediaItem {
+        id: "e2"
+        name: "Beyond the Aquila Rift"
+        kind: .Episode
+        series_id: "s2"
+        series_name: "Severance"
+        parent_index: .Some(2)
+        index_number: .Some(4)
+        runtime_ticks: 29_400_000_000
+        overview: "MDR ventures into unfamiliar territory as the boundary between work and life fractures."
+        video_codec: "HEVC"
+        video_resolution: "1080P"
+        audio_summary: "AAC 5.1"
+    })
+    s.latest_movies.push(jellyfin.MediaItem {
+        id: "m3"
+        name: "Akira"
+        kind: .Movie
+        production_year: .Some(1988)
+        community_rating: .Some(8.0)
+        runtime_ticks: 74_400_000_000
+        video_codec: "HEVC"
+        video_resolution: "4K"
+        audio_summary: "FLAC 5.1"
+    })
+    s.latest_movies.push(jellyfin.MediaItem {
+        id: "m4"
+        name: "Ghost in the Shell"
+        kind: .Movie
+        production_year: .Some(1995)
+        community_rating: .Some(8.0)
+        runtime_ticks: 49_800_000_000
+        played: true
+        video_codec: "HEVC"
+        video_resolution: "4K"
+        audio_summary: "DTS 5.1"
+    })
+    s.latest_movies.push(jellyfin.MediaItem {
+        id: "m5"
+        name: "Arrival"
+        kind: .Movie
+        production_year: .Some(2016)
+        community_rating: .Some(7.9)
+        runtime_ticks: 69_600_000_000
+        video_codec: "H264"
+        video_resolution: "1080P"
+        audio_summary: "AAC 5.1"
+    })
+    s.latest_shows.push(jellyfin.MediaItem {
+        id: "s1"
+        name: "Andor"
+        kind: .Series
+        production_year: .Some(2022)
+        community_rating: .Some(8.4)
+        unplayed_count: 6
+    })
+    s.latest_shows.push(jellyfin.MediaItem {
+        id: "s2"
+        name: "Severance"
+        kind: .Series
+        production_year: .Some(2022)
+        community_rating: .Some(8.7)
+        unplayed_count: 4
+    })
+    s.latest_shows.push(jellyfin.MediaItem {
+        id: "s3"
+        name: "Frieren: Beyond Journey's End"
+        kind: .Series
+        production_year: .Some(2023)
+        community_rating: .Some(9.0)
+        unplayed_count: 12
+    })
+    s
+}

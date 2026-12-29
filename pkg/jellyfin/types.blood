@@ -1,0 +1,444 @@
+namespace jellyfin
+
+/// Media item category surfaced by Bloodfin (Movies & TV focus).
+@derive(Copy, Eq, Show)
+pub enum ItemKind {
+    Movie
+    Series
+    Season
+    Episode
+    BoxSet
+    Folder
+    Unknown
+}
+
+@derive(Copy, Eq, Show)
+pub enum SortBy {
+    Recent
+    Title
+    Year
+    Rating
+}
+
+@derive(Copy, Eq, Show)
+pub enum LibraryFilter {
+    All
+    Unwatched
+    Favorites
+}
+
+@derive(Copy, Eq, Show)
+pub enum StreamKind {
+    Video
+    Audio
+    Subtitle
+    Unknown
+}
+
+@derive(Copy, Eq, Show)
+pub enum SegmentKind {
+    Intro
+    Outro
+    Recap
+    Preview
+    Commercial
+    Unknown
+}
+
+@derive(Copy, Eq, Show)
+pub enum HttpMethod {
+    Get
+    Post
+    Delete
+}
+
+/// Credentials used to authenticate a Jellyfin session by username/password.
+pub struct Credentials {
+    pub server_url: str
+    pub device_id: str
+    pub username: str
+    pub password: str
+}
+
+/// Active authenticated Jellyfin session.
+pub struct Session {
+    pub server_url: str
+    pub user_id: str
+    pub username: str
+    pub access_token: str
+    pub device_id: str
+}
+
+/// Public server identity returned by `/System/Info/Public`.
+pub struct ServerInfo {
+    pub server_name: str = ""
+    pub version: str = ""
+    pub id: str = ""
+}
+
+/// State of a Quick Connect authorization handshake.
+pub struct QuickConnectState {
+    pub secret: str = ""
+    pub code: str = ""
+    pub authenticated: bool = false
+}
+
+/// A top-level Jellyfin library view (e.g. Movies, TV Shows).
+pub struct LibraryView {
+    pub id: str
+    pub name: str
+    pub collection_type: str
+}
+
+/// One video, audio, or subtitle track inside a `MediaSource`.
+pub struct MediaStream {
+    pub index: i64 = -1
+    pub kind: StreamKind = .Unknown
+    pub codec: str = ""
+    pub language: str = ""
+    pub display_title: str = ""
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub channels: u64 = 0
+    pub is_default: bool = false
+    pub is_forced: bool = false
+    pub is_external: bool = false
+    pub delivery_url: str = ""
+}
+
+/// Playable media source returned by `/Items/{id}/PlaybackInfo`.
+pub struct MediaSource {
+    pub id: str = ""
+    pub container: str = ""
+    pub size_bytes: u64 = 0
+    pub bitrate: u64 = 0
+    pub supports_direct_play: bool = false
+    pub supports_direct_stream: bool = false
+    pub transcoding_url: str = ""
+    pub streams: Vec<MediaStream> = []
+}
+
+/// Intro/outro time interval from Jellyfin Media Segments.
+@derive(Copy)
+pub struct MediaSegment {
+    pub kind: SegmentKind = .Unknown
+    pub start_ticks: u64 = 0
+    pub end_ticks: u64 = 0
+}
+
+/// Core Jellyfin item DTO used for movies, series, seasons, and episodes.
+pub struct MediaItem {
+    pub id: str = ""
+    pub name: str = ""
+    pub kind: ItemKind = .Unknown
+    pub overview: str = ""
+    pub tagline: str = ""
+    pub production_year: Option<u64> = .None
+    pub official_rating: str = ""
+    pub community_rating: Option<f64> = .None
+    pub runtime_ticks: u64 = 0
+    pub playback_position_ticks: u64 = 0
+    pub played: bool = false
+    pub is_favorite: bool = false
+    pub unplayed_count: u64 = 0
+    pub series_id: str = ""
+    pub series_name: str = ""
+    pub season_id: str = ""
+    pub parent_index: Option<u64> = .None
+    pub index_number: Option<u64> = .None
+    pub primary_image_tag: str = ""
+    pub backdrop_image_tag: str = ""
+    pub series_primary_image_tag: str = ""
+    pub video_codec: str = ""
+    pub video_resolution: str = ""
+    pub audio_summary: str = ""
+}
+
+/// Resolved playback target ready for `player`.
+pub struct PlaybackPlan {
+    pub item_id: str
+    pub title: str
+    pub media_source_id: str
+    pub stream_url: str
+    pub start_sec: f64
+    pub audio_stream_index: Option<i64>
+    pub subtitle_stream_index: Option<i64>
+    pub external_sub_url: Option<str>
+    pub is_transcode: bool
+}
+
+/// Persisted Bloodfin configuration stored in `~/.config/bloodfin/config.json`.
+@derive(std.Json)
+pub struct AppConfig {
+    pub server_url: str = ""
+    pub user_id: str = ""
+    pub username: str = ""
+    pub access_token: str = ""
+    pub device_id: str = ""
+}
+
+/// Request descriptor built purely from Jellyfin endpoints.
+pub struct RequestSpec {
+    pub method: HttpMethod
+    pub url: str
+    pub auth_header: str
+    pub body: str = ""
+    pub max_bytes: u64 = 8_388_608
+}
+
+pub fn ItemKind.from_wire(raw: str) -> ItemKind {
+    match raw {
+        "Movie" => .Movie
+        "Series" => .Series
+        "Season" => .Season
+        "Episode" => .Episode
+        "BoxSet" => .BoxSet
+        "CollectionFolder" | "Folder" => .Folder
+        _ => .Unknown
+    }
+}
+
+pub fn ItemKind.label(kind: ItemKind) -> str {
+    match kind {
+        .Movie => "MOVIE"
+        .Series => "SERIES"
+        .Season => "SEASON"
+        .Episode => "EPISODE"
+        .BoxSet => "COLLECTION"
+        .Folder => "FOLDER"
+        .Unknown => "MEDIA"
+    }
+}
+
+pub fn StreamKind.from_wire(raw: str) -> StreamKind {
+    match raw {
+        "Video" => .Video
+        "Audio" => .Audio
+        "Subtitle" => .Subtitle
+        _ => .Unknown
+    }
+}
+
+pub fn SegmentKind.from_wire(raw: str) -> SegmentKind {
+    match raw {
+        "Intro" => .Intro
+        "Outro" => .Outro
+        "Recap" => .Recap
+        "Preview" => .Preview
+        "Commercial" => .Commercial
+        _ => .Unknown
+    }
+}
+
+pub fn SortBy.label(sort: SortBy) -> str {
+    match sort {
+        .Recent => "RECENT"
+        .Title => "A-Z"
+        .Year => "YEAR"
+        .Rating => "RATING"
+    }
+}
+
+pub fn LibraryFilter.label(filter: LibraryFilter) -> str {
+    match filter {
+        .All => "ALL"
+        .Unwatched => "UNWATCHED"
+        .Favorites => "FAVORITES"
+    }
+}
+
+pub fn ticks_to_seconds(ticks: u64) -> f64 {
+    ticks.to_f64() / 10_000_000.0
+}
+
+pub fn seconds_to_ticks(sec: f64) -> u64 {
+    if sec <= 0.0 {
+        return 0
+    }
+    (sec * 10_000_000.0).to_u64()
+}
+
+pub fn progress_ratio(position_ticks: u64, runtime_ticks: u64) -> f32 {
+    if runtime_ticks == 0 || position_ticks == 0 {
+        return 0.0
+    }
+    let ratio = position_ticks.to_f64() / runtime_ticks.to_f64()
+    if ratio >= 1.0 {
+        1.0
+    } else if ratio <= 0.0 {
+        0.0
+    } else {
+        ratio.to_f32()
+    }
+}
+
+priv fn push_two_digits(mut out: str, n: u64) {
+    if n < 10 {
+        out.push("0")
+    }
+    std.text.push_u64(mut out, n)
+}
+
+/// Format seconds as `HH:MM:SS` or `MM:SS` for tabular display.
+pub fn format_timecode(sec_f: f64) -> str {
+    let total = if sec_f <= 0.0 { 0u64 } else { sec_f.to_u64() }
+    let hours = total / 3600
+    let mins = (total % 3600) / 60
+    let secs = total % 60
+    let out = ""
+    if hours > 0 {
+        push_two_digits(mut out, hours)
+        out.push(":")
+    }
+    push_two_digits(mut out, mins)
+    out.push(":")
+    push_two_digits(mut out, secs)
+    out
+}
+
+/// Format Jellyfin runtime ticks as compact human duration (e.g. `1h 54m` or `42m`).
+pub fn format_runtime_short(ticks: u64) -> str {
+    if ticks == 0 {
+        return ""
+    }
+    let total_min = ticks / 600_000_000
+    let hours = total_min / 60
+    let mins = total_min % 60
+    if hours > 0 {
+        "${hours}h ${mins}m"
+    } else if mins > 0 {
+        "${mins}m"
+    } else {
+        "<1m"
+    }
+}
+
+/// Format remaining playback time (e.g. `34m left`).
+pub fn format_remaining(position_ticks: u64, runtime_ticks: u64) -> str {
+    if runtime_ticks <= position_ticks {
+        return ""
+    }
+    let rem = format_runtime_short(runtime_ticks - position_ticks)
+    if rem.is_empty() { "" } else { "$rem left" }
+}
+
+/// Format season/episode badge (e.g. `S02E05` or `E05`).
+pub fn format_episode_code(season: Option<u64>, episode: Option<u64>) -> str {
+    let out = ""
+    if season is .Some(s) {
+        out.push("S")
+        push_two_digits(mut out, s)
+    }
+    if episode is .Some(e) {
+        out.push("E")
+        push_two_digits(mut out, e)
+    }
+    out
+}
+
+/// Format community rating to one decimal place (e.g. `8.4`).
+pub fn format_rating(rating: f64) -> str {
+    let scaled = (rating * 10.0 + 0.5).to_u64()
+    let whole = scaled / 10
+    let frac = scaled % 10
+    "${whole}.${frac}"
+}
+
+pub fn MediaItem.poster_target_id(item: MediaItem) -> str {
+    if !item.primary_image_tag.is_empty() {
+        return item.id.clone()
+    }
+    if !item.series_id.is_empty() && !item.series_primary_image_tag.is_empty() {
+        return item.series_id.clone()
+    }
+    item.id.clone()
+}
+
+pub fn MediaItem.poster_target_tag(item: MediaItem) -> str {
+    if !item.primary_image_tag.is_empty() {
+        return item.primary_image_tag.clone()
+    }
+    if !item.series_primary_image_tag.is_empty() {
+        return item.series_primary_image_tag.clone()
+    }
+    ""
+}
+
+pub fn MediaItem.clone_item(item: MediaItem) -> MediaItem {
+    MediaItem {
+        id: item.id.clone()
+        name: item.name.clone()
+        kind: item.kind
+        overview: item.overview.clone()
+        tagline: item.tagline.clone()
+        production_year: item.production_year
+        official_rating: item.official_rating.clone()
+        community_rating: item.community_rating
+        runtime_ticks: item.runtime_ticks
+        playback_position_ticks: item.playback_position_ticks
+        played: item.played
+        is_favorite: item.is_favorite
+        unplayed_count: item.unplayed_count
+        series_id: item.series_id.clone()
+        series_name: item.series_name.clone()
+        season_id: item.season_id.clone()
+        parent_index: item.parent_index
+        index_number: item.index_number
+        primary_image_tag: item.primary_image_tag.clone()
+        backdrop_image_tag: item.backdrop_image_tag.clone()
+        series_primary_image_tag: item.series_primary_image_tag.clone()
+        video_codec: item.video_codec.clone()
+        video_resolution: item.video_resolution.clone()
+        audio_summary: item.audio_summary.clone()
+    }
+}
+
+pub fn Session.clone_session(s: Session) -> Session {
+    Session {
+        server_url: s.server_url.clone()
+        user_id: s.user_id.clone()
+        username: s.username.clone()
+        access_token: s.access_token.clone()
+        device_id: s.device_id.clone()
+    }
+}
+
+pub fn MediaStream.clone_stream(s: MediaStream) -> MediaStream {
+    MediaStream {
+        index: s.index
+        kind: s.kind
+        codec: s.codec.clone()
+        language: s.language.clone()
+        display_title: s.display_title.clone()
+        width: s.width
+        height: s.height
+        channels: s.channels
+        is_default: s.is_default
+        is_forced: s.is_forced
+        is_external: s.is_external
+        delivery_url: s.delivery_url.clone()
+    }
+}
+
+pub fn MediaSource.clone_source(s: MediaSource) -> MediaSource {
+    let streams = [st.clone_stream() for st in s.streams]
+    MediaSource {
+        id: s.id.clone()
+        container: s.container.clone()
+        size_bytes: s.size_bytes
+        bitrate: s.bitrate
+        supports_direct_play: s.supports_direct_play
+        supports_direct_stream: s.supports_direct_stream
+        transcoding_url: s.transcoding_url.clone()
+        streams
+    }
+}
+
+pub fn MediaStream.short_label(s: MediaStream) -> str {
+    if !s.display_title.is_empty() {
+        return s.display_title.clone()
+    }
+    let lang = if s.language.is_empty() { "UND" } else { s.language.clone() }
+    let codec = if s.codec.is_empty() { "" } else { " [${s.codec}]" }
+    "${lang}${codec}"
+}
