@@ -106,9 +106,12 @@ pub enum Msg {
     // Player controls (in-app single-window cinema view)
     OpenPlayerView
     ExitPlayer
+    PlayerHudWake
+    PlayerHudLeave
     PlayerFullscreen
     PlayerTogglePause
     PlayerSeekRel { delta_sec: f64 }
+    PlayerSeekRatio { ratio: f32 }
     PlayerSkipIntro { end_sec: f64 }
     PlayerCycleAudio
     PlayerCycleSub
@@ -184,6 +187,8 @@ pub struct AppState {
     pub video_uploaded: bool = false
     pub video_frame_seq: u64 = 0
     pub needs_clear_video: bool = false
+    pub hud_visible: bool = true
+    pub hud_last_active_ns: u64 = 0
 
     // GPU poster cache & async request routing
     pub posters: PosterCache = PosterCache.new()

@@ -220,6 +220,8 @@ priv fn launch_playback(
     s.screen = .Player
     s.video_uploaded = false
     s.video_frame_seq = 0
+    s.hud_visible = true
+    s.hud_last_active_ns = std.perf.now_ns()
     s.now_playing = NowPlaying {
         item_id: item_id.clone()
         title: title.clone()
@@ -673,6 +675,8 @@ priv fn handle_msg(
                     s.player_return_screen = s.screen
                 }
                 s.screen = .Player
+                s.hud_visible = true
+                s.hud_last_active_ns = std.perf.now_ns()
             }
         }
         .ExitPlayer => {
@@ -684,16 +688,68 @@ priv fn handle_msg(
             }
             s.needs_poster_scan = true
         }
-        .PlayerFullscreen => cmds.fullscreen()
-        .PlayerTogglePause => p.toggle_pause()
-        .PlayerSeekRel { delta_sec } => p.seek_rel(delta_sec)
+        .PlayerHudWake => {
+            let was = s.hud_visible
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            if was {
+                s.dirty = false
+            }
+        }
+        .PlayerHudLeave => {
+            if s.hud_visible {
+                s.hud_visible = false
+            } else {
+                s.dirty = false
+            }
+        }
+        .PlayerFullscreen => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            cmds.fullscreen()
+        }
+        .PlayerTogglePause => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            p.toggle_pause()
+        }
+        .PlayerSeekRel { delta_sec } => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            p.seek_rel(delta_sec)
+        }
+        .PlayerSeekRatio { ratio } => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            if s.now_playing.snapshot.duration_sec > 0.1 {
+                p.seek_abs(s.now_playing.snapshot.duration_sec * ratio.to_f64())
+            }
+        }
         .PlayerSkipIntro { end_sec } => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
             p.seek_abs(end_sec)
         }
-        .PlayerCycleAudio => p.cycle_audio()
-        .PlayerCycleSub => p.cycle_sub()
-        .PlayerToggleMute => p.toggle_mute()
-        .PlayerVolumeRel { delta } => p.adjust_volume(delta)
+        .PlayerCycleAudio => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            p.cycle_audio()
+        }
+        .PlayerCycleSub => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            p.cycle_sub()
+        }
+        .PlayerToggleMute => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            p.toggle_mute()
+        }
+        .PlayerVolumeRel { delta } => {
+            s.hud_visible = true
+            s.hud_last_active_ns = std.perf.now_ns()
+            p.adjust_volume(delta)
+        }
         .PlayerStop => {
             if s.now_playing.snapshot.is_active() {
                 if !s.demo_mode {
@@ -794,6 +850,14 @@ priv fn poll_background(
             changed = true
         }
         s.now_playing.snapshot = snap
+
+        // Auto-hide player HUD after 3 seconds of cursor inactivity during active playback.
+        if s.screen == .Player && s.hud_visible && !snap.is_paused() && s.video_uploaded {
+            if now - s.hud_last_active_ns >= 3_000_000_000u64 {
+                s.hud_visible = false
+                changed = true
+            }
+        }
 
         // Upload newly rendered RGBA8 frame directly into external Vulkan texture slot 1.
         if s.screen == .Player {

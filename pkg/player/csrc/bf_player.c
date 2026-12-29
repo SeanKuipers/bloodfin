@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <locale.h>
+#include <malloc.h>
 #include <mpv/client.h>
 #include <mpv/render.h>
 #include <pthread.h>
@@ -148,6 +149,8 @@ static void stop_mpv(BfPlayer *p) {
     p->hwdec_active = false;
     p->frame_pending = false;
     p->stop_requested = false;
+    // Return freed libmpv/FFmpeg heap arenas immediately to the OS kernel.
+    malloc_trim(0);
 }
 
 uint64_t bf_player_create(void) {
@@ -215,9 +218,11 @@ int32_t bf_player_play(
     mpv_set_option_string(m, "ytdl", "no");
     mpv_set_option_string(m, "sub-auto", "no");
     mpv_set_option_string(m, "sws-scaler", "fast-bilinear");
+    mpv_set_option_string(m, "vd-lavc-threads", "4");
     mpv_set_option_string(m, "cache", "yes");
-    mpv_set_option_string(m, "demuxer-max-bytes", "48MiB");
-    mpv_set_option_string(m, "demuxer-max-back-bytes", "16MiB");
+    mpv_set_option_string(m, "cache-secs", "10");
+    mpv_set_option_string(m, "demuxer-max-bytes", "16MiB");
+    mpv_set_option_string(m, "demuxer-max-back-bytes", "4MiB");
 
     if (auth_header && auth_len > 0) {
         char *auth_s = dup_str(auth_header, auth_len);

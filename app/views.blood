@@ -642,15 +642,15 @@ priv fn draw_episode_row(mut v: ui.View<Msg>, key: str, ep: jellyfin.MediaItem) 
 priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let np = s.now_playing
     let vp = v.vp()
-    let st_cinema = v.style(ui.Style { bg: .Some(c(0x050505)), color: .Some(c(COL_TEXT)) })
+    let st_cinema = v.style(ui.Style { bg: .Some(c(0x000000)), color: .Some(c(COL_TEXT)) })
     let st_top = v.style(ui.Style {
-        bg: .Some(c(COL_SUNKEN))
-        border: .Some(c(COL_BORDER))
+        bg: .Some(ca(COL_SUNKEN, 0.88))
+        border: .Some(ca(COL_BORDER_STRONG, 0.85))
         border_w: 1.0
         pad: ui.Insets.xy(16.0, 10.0)
     })
     let st_bot = v.style(ui.Style {
-        bg: .Some(c(COL_SUNKEN))
+        bg: .Some(ca(COL_SUNKEN, 0.90))
         border: .Some(c(COL_CRIMSON))
         border_w: 1.0
         pad: ui.Insets.xy(18.0, 12.0)
@@ -663,10 +663,9 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let st_fill = v.style(style_progress_fill())
     let st_vid_box = v.style(ui.Style { bg: .Some(c(0x000000)) })
 
-    // Fit 16:9 video cleanly inside available viewport between top & bottom chrome.
-    let chrome_h = 136.0f32
+    // Full-bleed edge-to-edge 16:9 video canvas (controls float on top and auto-hide).
     let avail_w = if vp.w > 320.0 { vp.w } else { 1280.0 }
-    let avail_h = if vp.h > chrome_h + 180.0 { vp.h - chrome_h } else { 580.0 }
+    let avail_h = if vp.h > 180.0 { vp.h } else { 760.0 }
     let aspect = 16.0f32 / 9.0f32
     let vid_w = if avail_w / avail_h > aspect { avail_h * aspect } else { avail_w }
     let vid_h = vid_w / aspect
@@ -681,31 +680,25 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     }
     let bar_w = if avail_w > 64.0 { avail_w - 36.0 } else { 600.0 }
     let vol_pct = np.snapshot.volume.to_u64()
+    let show_hud = s.hud_visible || np.snapshot.is_paused() || !s.video_uploaded
 
-    v.col("player_root", ui.Box { w: .Fill, h: .Fill, style: st_cinema }) { mut v =>
+    v.stack("player_root", ui.Box { w: .Fill, h: .Fill, style: st_cinema }) { mut v =>
         // Keyboard shortcuts while inside the in-app player.
         v.key(.Space, ui.Mods {}, .PlayerTogglePause)
         v.key(.Left, ui.Mods {}, .PlayerSeekRel { delta_sec: -10.0 })
         v.key(.Right, ui.Mods {}, .PlayerSeekRel { delta_sec: 10.0 })
         v.key(.Escape, ui.Mods {}, .ExitPlayer)
 
-        // Top cinema bar
-        v.row("p_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0, style: st_top }) { mut v =>
-            v.row("p_left", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
-                v.button_styled("p_back", "<- LIBRARY", st_ghost, .ExitPlayer)
-                draw_stamp(mut v, "p_st", if np.snapshot.is_paused() { "PAUSED" } else { "PLAYING" })
-                if np.snapshot.is_hwdec() {
-                    draw_badge(mut v, "p_hw", "HWDEC // V4L2")
-                }
-                v.text("p_title", np.title, st_title)
-            }
-            v.row("p_right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                v.button_styled("p_fs", "FULLSCREEN", st_ghost, .PlayerFullscreen)
-                v.button_styled("p_stop", "STOP", st_ghost, .PlayerStop)
+        // Show controls on cursor movement; hide immediately when cursor leaves the window.
+        v.on_input { move ev =>
+            match ev.kind {
+                .Move => .Send(.PlayerHudWake)
+                .Leave => .Send(.PlayerHudLeave)
+                _ => .Pass
             }
         }
 
-        // Center video canvas (click video to toggle pause/play)
+        // Layer 1: Full-viewport video canvas (click video to toggle play/pause).
         v.col("p_stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_vid_box }) { mut v =>
             v.on_click(.PlayerTogglePause)
             if s.video_uploaded {
@@ -720,32 +713,79 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
             }
         }
 
-        // Bottom Bloodfin control deck
-        v.col("p_bot", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: st_bot }) { mut v =>
-            v.row("p_prog", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 4.0 }, style: st_track }) { mut v =>
-                v.rect("p_fill", ui.Box { w: .Fixed { pt: bar_w * ratio }, h: .Fixed { pt: 4.0 }, style: st_fill })
-            }
-
-            v.row("p_ctrls", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-                v.row("p_transport", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    v.button_styled("p_pp", if np.snapshot.is_paused() { "PLAY" } else { "PAUSE" }, st_crimson, .PlayerTogglePause)
-                    v.button_styled("p_b30", "-30s", st_ghost, .PlayerSeekRel { delta_sec: -30.0 })
-                    v.button_styled("p_b10", "-10s", st_ghost, .PlayerSeekRel { delta_sec: -10.0 })
-                    v.button_styled("p_f10", "+10s", st_ghost, .PlayerSeekRel { delta_sec: 10.0 })
-                    v.button_styled("p_f30", "+30s", st_ghost, .PlayerSeekRel { delta_sec: 30.0 })
-                    if np.active_intro_end_sec() is .Some(end_sec) {
-                        v.button_styled("p_skip", "SKIP INTRO ->", st_crimson, .PlayerSkipIntro { end_sec })
+        // Layer 2: Auto-hiding translucent Bloodfin HUD overlay.
+        if show_hud {
+            v.col("p_hud", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween }) { mut v =>
+                // Top floating bar
+                v.row("p_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0, style: st_top }) { mut v =>
+                    v.row("p_left", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                        v.button_styled("p_back", "<- LIBRARY", st_ghost, .ExitPlayer)
+                        draw_stamp(mut v, "p_st", if np.snapshot.is_paused() { "PAUSED" } else { "PLAYING" })
+                        if np.snapshot.is_hwdec() {
+                            draw_badge(mut v, "p_hw", "HWDEC // V4L2")
+                        }
+                        v.text("p_title", np.title, st_title)
                     }
-                    v.text("p_tc", "${pos_s} / ${dur_s}", st_meta)
+                    v.row("p_right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        v.button_styled("p_fs", "FULLSCREEN", st_ghost, .PlayerFullscreen)
+                        v.button_styled("p_stop", "STOP", st_ghost, .PlayerStop)
+                    }
                 }
 
-                v.row("p_tracks", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    v.button_styled("p_aud", "AUDIO #${np.snapshot.aid}", st_ghost, .PlayerCycleAudio)
-                    v.button_styled("p_sub", if np.snapshot.sid <= 0 { "SUBS OFF" } else { "SUB #${np.snapshot.sid}" }, st_ghost, .PlayerCycleSub)
-                    v.button_styled("p_vdown", "VOL-", st_ghost, .PlayerVolumeRel { delta: -10.0 })
-                    v.button_styled("p_mute", if np.snapshot.is_muted() { "MUTED" } else { "${vol_pct}%" }, st_ghost, .PlayerToggleMute)
-                    v.button_styled("p_vup", "VOL+", st_ghost, .PlayerVolumeRel { delta: 10.0 })
+                // Transparent center click zone (click video to toggle play/pause while HUD is visible).
+                v.col("p_mid", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(.PlayerTogglePause)
                 }
+
+                // Bottom floating Bloodfin control deck
+                v.col("p_bot", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: st_bot }) { mut v =>
+                    // Clickable timeline scrub hit area (16pt tall for easy mouse/gaze aiming)
+                    v.row("p_scrub", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v =>
+                        v.on_input { move ev =>
+                            match ev.kind {
+                                .Down { button: .Left, .. } => {
+                                    let frac = if ev.rect.w > 1.0 {
+                                        ui.clamp01((ev.x - ev.rect.x) / ev.rect.w)
+                                    } else {
+                                        0.0
+                                    }
+                                    .Send(.PlayerSeekRatio { ratio: frac })
+                                }
+                                _ => .Pass
+                            }
+                        }
+                        v.row("p_prog", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 5.0 }, style: st_track }) { mut v =>
+                            v.rect("p_fill", ui.Box { w: .Fixed { pt: bar_w * ratio }, h: .Fixed { pt: 5.0 }, style: st_fill })
+                        }
+                    }
+
+                    v.row("p_ctrls", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                        v.row("p_transport", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                            v.button_styled("p_pp", if np.snapshot.is_paused() { "PLAY" } else { "PAUSE" }, st_crimson, .PlayerTogglePause)
+                            v.button_styled("p_b30", "-30s", st_ghost, .PlayerSeekRel { delta_sec: -30.0 })
+                            v.button_styled("p_b10", "-10s", st_ghost, .PlayerSeekRel { delta_sec: -10.0 })
+                            v.button_styled("p_f10", "+10s", st_ghost, .PlayerSeekRel { delta_sec: 10.0 })
+                            v.button_styled("p_f30", "+30s", st_ghost, .PlayerSeekRel { delta_sec: 30.0 })
+                            if np.active_intro_end_sec() is .Some(end_sec) {
+                                v.button_styled("p_skip", "SKIP INTRO ->", st_crimson, .PlayerSkipIntro { end_sec })
+                            }
+                            v.text("p_tc", "${pos_s} / ${dur_s}", st_meta)
+                        }
+
+                        v.row("p_tracks", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                            v.button_styled("p_aud", "AUDIO #${np.snapshot.aid}", st_ghost, .PlayerCycleAudio)
+                            v.button_styled("p_sub", if np.snapshot.sid <= 0 { "SUBS OFF" } else { "SUB #${np.snapshot.sid}" }, st_ghost, .PlayerCycleSub)
+                            v.button_styled("p_vdown", "VOL-", st_ghost, .PlayerVolumeRel { delta: -10.0 })
+                            v.button_styled("p_mute", if np.snapshot.is_muted() { "MUTED" } else { "${vol_pct}%" }, st_ghost, .PlayerToggleMute)
+                            v.button_styled("p_vup", "VOL+", st_ghost, .PlayerVolumeRel { delta: 10.0 })
+                        }
+                    }
+                }
+            }
+        } else if np.active_intro_end_sec() is .Some(end_sec) {
+            // Subtle floating Skip Intro prompt even while HUD is hidden.
+            v.col("p_skip_only", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(24.0) }) { mut v =>
+                v.button_styled("p_skip_float", "SKIP INTRO ->", st_crimson, .PlayerSkipIntro { end_sec })
             }
         }
     }
