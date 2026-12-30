@@ -67,6 +67,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.5" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Auto-hide the mouse cursor when idle during fullscreen video playback (Wayland and X11) and restore immediately on mouse movement or exiting fullscreen</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-30">
       <description>
         <ul>

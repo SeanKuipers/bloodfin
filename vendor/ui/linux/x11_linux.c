@@ -1931,6 +1931,7 @@ UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
         for (uint32_t i = 0u; i <= UI_CURSOR_RESIZE_NS; i++) {
             if (s->x11_cursors[i] != XCB_CURSOR_NONE) xcb_free_cursor(s->xcb, s->x11_cursors[i]);
         }
+        if (s->x11_blank_cursor != XCB_CURSOR_NONE) xcb_free_cursor(s->xcb, s->x11_blank_cursor);
         if (s->x11_cursor_font != (xcb_font_t)XCB_NONE) xcb_close_font(s->xcb, s->x11_cursor_font);
         if (s->xwin) { xcb_destroy_window(s->xcb, s->xwin); s->xwin = 0; }
         if (s->x11_argb_colormap) xcb_free_colormap(s->xcb, s->x11_argb_colormap);
@@ -1938,6 +1939,8 @@ UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
         s->xcb = NULL;
     }
     memset(s->x11_cursors, 0, sizeof(s->x11_cursors));
+    s->x11_blank_cursor = XCB_CURSOR_NONE;
+    s->cursor_hidden = false;
     s->x11_cursor_font = (xcb_font_t)XCB_NONE;
     s->x11_cursor_font_failed = false;
     s->wm_state = XCB_ATOM_NONE;
@@ -2084,6 +2087,10 @@ static bool x11_cursor_valid_xid(LinuxShell *s, uint32_t xid) {
 UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind) {
     if (!s || s->dead || !s->xcb || !s->xwin || kind > UI_CURSOR_RESIZE_NS) return 0uLL;
     if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
+    if (s->cursor_hidden) {
+        s->cur_kind = kind;
+        return 1uLL;
+    }
     if (s->cur_kind == kind) return 1uLL;
     xcb_cursor_t cid = XCB_CURSOR_NONE;
     if (kind != UI_CURSOR_DEFAULT) {
@@ -2118,6 +2125,43 @@ UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind) {
     }
     s->cur_kind = kind;
     return 1uLL;
+}
+
+UI_LINUX_INTERNAL uint64_t x11_set_cursor_hidden(LinuxShell *s, bool hidden) {
+    if (!s || s->dead || !s->xcb || !s->xwin) return 0uLL;
+    if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
+    if (s->cursor_hidden == hidden) return 1uLL;
+    s->cursor_hidden = hidden;
+    if (hidden) {
+        if (s->x11_blank_cursor == XCB_CURSOR_NONE) {
+            xcb_pixmap_t pm = xcb_generate_id(s->xcb);
+            xcb_gcontext_t gc = xcb_generate_id(s->xcb);
+            xcb_cursor_t cur = xcb_generate_id(s->xcb);
+            if (!x11_cursor_valid_xid(s, pm) || !x11_cursor_valid_xid(s, gc) || !x11_cursor_valid_xid(s, cur)) return 0uLL;
+            if (!x11_cursor_check(s, xcb_create_pixmap_checked(s->xcb, 1u, pm, s->xwin, 1u, 1u))) return 0uLL;
+            uint32_t fg = 0u;
+            xcb_create_gc(s->xcb, gc, pm, XCB_GC_FOREGROUND, &fg);
+            xcb_rectangle_t r = { 0, 0, 1, 1 };
+            xcb_poly_fill_rectangle(s->xcb, pm, gc, 1u, &r);
+            xcb_free_gc(s->xcb, gc);
+            xcb_void_cookie_t cc = xcb_create_cursor_checked(s->xcb, cur, pm, pm, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+            bool ok = x11_cursor_check(s, cc);
+            xcb_free_pixmap(s->xcb, pm);
+            if (!ok) return 0uLL;
+            s->x11_blank_cursor = cur;
+        }
+        uint32_t val = s->x11_blank_cursor;
+        if (!x11_cursor_check(s, xcb_change_window_attributes_checked(s->xcb, s->xwin, XCB_CW_CURSOR, &val))) {
+            return 0uLL;
+        }
+        xcb_flush(s->xcb);
+        return 1uLL;
+    }
+    uint32_t saved_kind = s->cur_kind;
+    s->cur_kind = UINT32_MAX;
+    uint64_t ok = x11_set_cursor(s, saved_kind);
+    xcb_flush(s->xcb);
+    return ok;
 }
 
 UI_LINUX_INTERNAL uint64_t fill_x11_display(LinuxShell *s, bool at_pointer, UiDisplayMetrics *out) {

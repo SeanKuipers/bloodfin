@@ -1837,6 +1837,18 @@ priv fn poll_background(
         s.dirty = false
         changed = true
     }
+
+    let want_hide_cursor = s.screen == .Player
+        && s.is_fullscreen
+        && !s.hud_visible
+        && !s.now_playing.snapshot.is_paused()
+        && s.video_uploaded
+        && s.player_popover == .None
+        && !s.scrub_dragging
+    if want_hide_cursor != s.cursor_hidden {
+        let _ = sh.set_cursor_hidden(want_hide_cursor)
+        s.cursor_hidden = want_hide_cursor
+    }
     changed
 }
 
@@ -2006,6 +2018,17 @@ pub fn main() -> u8 {
                 draw_app,
             ) { mut st, move msg, move cmds =>
                 handle_msg(mut st, pool, mpv_player, move msg, move cmds)
+            }
+            let want_hide_cursor = state.screen == .Player
+                && state.is_fullscreen
+                && !state.hud_visible
+                && !state.now_playing.snapshot.is_paused()
+                && state.video_uploaded
+                && state.player_popover == .None
+                && !state.scrub_dragging
+            if want_hide_cursor != state.cursor_hidden {
+                let _ = sh.set_cursor_hidden(want_hide_cursor)
+                state.cursor_hidden = want_hide_cursor
             }
             if !alive || scene.quit {
                 break

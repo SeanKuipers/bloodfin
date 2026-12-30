@@ -232,6 +232,14 @@ pub fn Window.set_cursor(mut sh: ui.Window, cursor: ui.PointerCursor) -> bool ne
     ok
 }
 
+/// Hides or shows the window's pointer cursor (for idle fullscreen video playback).
+@budget(max_heap_allocs: 0)
+pub fn Window.set_cursor_hidden(sh: ui.Window, hidden: bool) -> bool needs { ui.WindowHost } {
+    let handle = sh.core.host_handle()
+    if handle == 0u64 { return false }
+    ui.WindowHost.set_cursor_hidden(handle, if hidden { 1u32 } else { 0u32 }) == 1u64
+}
+
 /// Enqueues a `HostEvent` on this window's thread-safe inbox and wakes `poll`.
 @budget(max_heap_allocs: 0)
 pub fn Window.post_event(sh: ui.Window, kind: u32, mods: u32, a: i32, b: i32) -> bool needs { ui.WindowHost } {

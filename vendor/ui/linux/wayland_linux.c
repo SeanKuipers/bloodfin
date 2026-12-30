@@ -822,7 +822,13 @@ static bool apply_cursor(LinuxShell *s, uint32_t kind) {
         [UI_CURSOR_RESIZE_EW] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE,
         [UI_CURSOR_RESIZE_NS] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE,
     };
-    if (!s->cur_mgr || !s->wl_ptr || !s->ptr_inside) return true;
+    if (!s->wl_ptr || !s->ptr_inside) return true;
+    if (s->cursor_hidden) {
+        wl_pointer_set_cursor(s->wl_ptr, s->ptr_serial, NULL, 0, 0);
+        if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
+        return true;
+    }
+    if (!s->cur_mgr) return true;
     if (!s->cur_dev) {
         s->cur_dev = wp_cursor_shape_manager_v1_get_pointer(s->cur_mgr, s->wl_ptr);
         if (!s->cur_dev) return false;
@@ -836,6 +842,13 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
     if (!s || !s->cur_mgr || !s->wl_dpy || !apply_cursor(s, kind)) return 0uLL;
     s->cur_kind = kind;
     return 1uLL;
+}
+
+UI_LINUX_INTERNAL uint64_t wayland_set_cursor_hidden(LinuxShell *s, bool hidden) {
+    if (!s || !s->wl_dpy) return 0uLL;
+    if (s->cursor_hidden == hidden) return 1uLL;
+    s->cursor_hidden = hidden;
+    return apply_cursor(s, s->cur_kind) ? 1uLL : 0uLL;
 }
 
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {

@@ -143,6 +143,7 @@ typedef struct LinuxShell {
     struct wp_cursor_shape_manager_v1 *cur_mgr;
     struct wp_cursor_shape_device_v1 *cur_dev;
     uint32_t              cur_kind;
+    bool                  cursor_hidden;
     uint32_t              ptr_serial;
     bool                  ptr_inside;
     uint8_t               ptr_buttons; // bit 0 left, bit 1 right, bit 2 middle
@@ -238,6 +239,7 @@ typedef struct LinuxShell {
     xcb_font_t        x11_cursor_font;
     bool              x11_cursor_font_failed;
     xcb_cursor_t      x11_cursors[UI_CURSOR_RESIZE_NS + 1u];
+    xcb_cursor_t      x11_blank_cursor;
     xcb_atom_t        wm_state;
     xcb_atom_t        net_sticky;
     uint64_t          x11_withdraw_deadline_ns;
@@ -342,6 +344,7 @@ UI_LINUX_INTERNAL void     wayland_clear_remap_backoff(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
+UI_LINUX_INTERNAL uint64_t wayland_set_cursor_hidden(LinuxShell *s, bool hidden);
 UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor next);
@@ -361,6 +364,7 @@ UI_LINUX_INTERNAL uint64_t x11_set_window_level(LinuxShell *s, uint64_t level);
 UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s);
 UI_LINUX_INTERNAL void     x11_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind);
+UI_LINUX_INTERNAL uint64_t x11_set_cursor_hidden(LinuxShell *s, bool hidden);
 UI_LINUX_INTERNAL uint64_t fill_x11_display(LinuxShell *s, bool at_pointer, UiDisplayMetrics *out);
 
 #endif // UI_LINUX_HAS_SHELL
