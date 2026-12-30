@@ -1282,6 +1282,13 @@ static void x11_observe_fullscreen(LinuxShell *s, bool full) {
     }
 }
 
+static void x11_observe_maximized(LinuxShell *s, bool max) {
+    if (s->x11_acked_max != max) {
+        s->x11_acked_max = max;
+        s->maximized = max;
+    }
+}
+
 static void x11_sync_net_wm_state(LinuxShell *s) {
     if (!s->xcb || !s->xwin || s->net_state == XCB_ATOM_NONE || s->net_full == XCB_ATOM_NONE) {
         return;
@@ -1296,22 +1303,26 @@ static void x11_sync_net_wm_state(LinuxShell *s) {
     if (r->type == XCB_ATOM_NONE) {
         free(r);
         x11_observe_fullscreen(s, false);
+        x11_observe_maximized(s, false);
         return;
     }
     if (r->type == XCB_ATOM_ATOM && r->format == 32u
         && r->value_len <= r->length && r->value_len <= X11_NET_WM_STATE_MAX_ATOMS) {
         const uint8_t *raw = (const uint8_t *)xcb_get_property_value(r);
         if (r->value_len == 0u || raw) {
-            bool found = false;
+            bool found_full = false;
+            bool found_max_h = false;
+            bool found_max_v = false;
             for (uint32_t i = 0u; i < r->value_len; i++) {
                 xcb_atom_t atom = XCB_ATOM_NONE;
                 memcpy(&atom, raw + (size_t)i * sizeof(atom), sizeof(atom));
-                if (atom == s->net_full) {
-                    found = true;
-                    break;
-                }
+                if (atom == s->net_full) found_full = true;
+                if (s->net_max_h != XCB_ATOM_NONE && atom == s->net_max_h) found_max_h = true;
+                if (s->net_max_v != XCB_ATOM_NONE && atom == s->net_max_v) found_max_v = true;
             }
-            if (found || r->bytes_after == 0u) x11_observe_fullscreen(s, found);
+            if (found_full || r->bytes_after == 0u) x11_observe_fullscreen(s, found_full);
+            bool found_max = found_max_h && found_max_v;
+            if (found_max || r->bytes_after == 0u) x11_observe_maximized(s, found_max);
         }
     }
     free(r);
@@ -1403,6 +1414,8 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
     s->wm_delete = intern(s->xcb, "WM_DELETE_WINDOW");
     s->net_state = intern(s->xcb, "_NET_WM_STATE");
     s->net_full = intern(s->xcb, "_NET_WM_STATE_FULLSCREEN");
+    s->net_max_h = intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_HORZ");
+    s->net_max_v = intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_VERT");
     s->net_above = intern(s->xcb, "_NET_WM_STATE_ABOVE");
     s->net_workarea = intern(s->xcb, "_NET_WORKAREA");
     s->wm_state = intern(s->xcb, "WM_STATE");
@@ -2053,6 +2066,35 @@ UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s) {
         xcb_flush(s->xcb);
     }
     return 1;
+}
+
+UI_LINUX_INTERNAL uint64_t x11_set_maximized(LinuxShell *s, bool maximized) {
+    if (!s->xcb || s->dead) return 0;
+    s->maximized = maximized;
+    if (s->xroot != XCB_WINDOW_NONE && s->net_state != XCB_ATOM_NONE
+        && s->net_max_h != XCB_ATOM_NONE && s->net_max_v != XCB_ATOM_NONE) {
+        xcb_client_message_event_t cm;
+        memset(&cm, 0, sizeof(cm));
+        cm.response_type = XCB_CLIENT_MESSAGE;
+        cm.format = 32u;
+        cm.window = s->xwin;
+        cm.type = s->net_state;
+        cm.data.data32[0] = maximized ? 1u : 0u;
+        cm.data.data32[1] = s->net_max_h;
+        cm.data.data32[2] = s->net_max_v;
+        cm.data.data32[3] = 1u;
+        xcb_send_event(s->xcb, 0, s->xroot,
+                       XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       (const char *)&cm);
+        xcb_flush(s->xcb);
+    }
+    return 1;
+}
+
+UI_LINUX_INTERNAL uint64_t x11_is_maximized(LinuxShell *s) {
+    if (!s || !s->xcb || s->dead) return 0;
+    if (s->x11_mapped) x11_sync_net_wm_state(s);
+    return s->maximized ? 1uLL : 0uLL;
 }
 
 // Core X11 "cursor" font glyph indices (<X11/cursorfont.h> XC_*; mask is glyph + 1),

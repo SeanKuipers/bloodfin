@@ -2424,6 +2424,22 @@ uint64_t blood_ui_set_cursor_hidden(uint64_t host, uint32_t hidden) {
     return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
 }
 
+uint64_t blood_ui_set_maximized(uint64_t host, uint32_t maximized) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || s->is_panel) return 0u;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_set_maximized(s, maximized != 0u);
+    if (s->kind == UI_SURFACE_XCB) return x11_set_maximized(s, maximized != 0u);
+    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
+}
+
+uint64_t blood_ui_is_maximized(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || s->is_panel) return 0u;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_is_maximized(s);
+    if (s->kind == UI_SURFACE_XCB) return x11_is_maximized(s);
+    return 0u;
+}
+
 uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
     if (blocking_len > rects_len) return 0uLL;
     if (rects_len > (uint64_t)UI_OVERLAY_HIT_CAP || (rects_len > 0uLL && !rects)) return 0uLL;
@@ -2916,6 +2932,12 @@ uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
 }
 uint64_t blood_ui_set_cursor_hidden(uint64_t host, uint32_t hidden) {
     (void)host; (void)hidden; errno = ENOSYS; return 0u;
+}
+uint64_t blood_ui_set_maximized(uint64_t host, uint32_t maximized) {
+    (void)host; (void)maximized; errno = ENOSYS; return 0u;
+}
+uint64_t blood_ui_is_maximized(uint64_t host) {
+    (void)host; errno = ENOSYS; return 0u;
 }
 uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
     (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;

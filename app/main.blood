@@ -15,6 +15,9 @@ priv fn save_current_config(s: AppState) needs { std.sys.Env, std.sys.Fs } {
             cache_secs: s.cache_secs
             skip_mode: s.skip_mode.clone()
             playback_speed: s.playback_speed
+            window_w: s.window_w
+            window_h: s.window_h
+            window_maximized: s.window_maximized
             preferred_audio_lang: s.preferred_audio_lang.clone()
             preferred_sub_lang: s.preferred_sub_lang.clone()
             hidden_next_up_series: [sid.clone() for sid in s.hidden_next_up_series]
@@ -27,6 +30,9 @@ priv fn save_current_config(s: AppState) needs { std.sys.Env, std.sys.Fs } {
             cache_secs: s.cache_secs
             skip_mode: s.skip_mode.clone()
             playback_speed: s.playback_speed
+            window_w: s.window_w
+            window_h: s.window_h
+            window_maximized: s.window_maximized
             preferred_audio_lang: s.preferred_audio_lang.clone()
             preferred_sub_lang: s.preferred_sub_lang.clone()
             hidden_next_up_series: [sid.clone() for sid in s.hidden_next_up_series]
@@ -2064,6 +2070,8 @@ pub fn main() -> u8 {
             let init_cache = if cfg.cache_secs >= 10u32 && cfg.cache_secs <= 600u32 { cfg.cache_secs } else { 45u32 }
             let init_skip = if cfg.skip_mode == "auto" || cfg.skip_mode == "off" { cfg.skip_mode.clone() } else { "ask" }
             let init_speed = if cfg.playback_speed >= 0.25 && cfg.playback_speed <= 4.0 { cfg.playback_speed } else { 1.0 }
+            let init_w = if cfg.window_w >= 960u32 && cfg.window_w <= 7680u32 { cfg.window_w } else { 1280u32 }
+            let init_h = if cfg.window_h >= 600u32 && cfg.window_h <= 4320u32 { cfg.window_h } else { 760u32 }
             let s = AppState {
                 server_url: cfg.server_url.clone()
                 username: cfg.username.clone()
@@ -2072,6 +2080,9 @@ pub fn main() -> u8 {
                 cache_secs: init_cache
                 skip_mode: init_skip
                 playback_speed: init_speed
+                window_w: init_w
+                window_h: init_h
+                window_maximized: cfg.window_maximized
                 preferred_audio_lang: cfg.preferred_audio_lang.clone()
                 preferred_sub_lang: cfg.preferred_sub_lang.clone()
                 hidden_next_up_series: [sid.clone() for sid in cfg.hidden_next_up_series]
@@ -2098,9 +2109,11 @@ pub fn main() -> u8 {
             fetch_home(mut state, pool)
         }
 
+        let open_w = if state.window_w >= 960u32 && state.window_w <= 7680u32 { state.window_w.to_f32() } else { 1280.0 }
+        let open_h = if state.window_h >= 600u32 && state.window_h <= 4320u32 { state.window_h.to_f32() } else { 760.0 }
         let sh = ui.Window.open(
-            1280.0,
-            760.0,
+            open_w,
+            open_h,
             "Bloodfin",
             ui.tokens.Theme.Dark,
             ui.SurfaceMode.Standard { min_w_pt: 960.0, min_h_pt: 600.0 },
@@ -2109,14 +2122,24 @@ pub fn main() -> u8 {
             return 2u8
         }
         defer {
+            if !state.demo_mode {
+                save_current_config(state)
+            }
             state.posters.release_all(mut sh)
             sh.close()
         }
 
+        if !state.demo_mode && state.window_maximized {
+            let _ = sh.set_maximized(true)
+        }
+
         register_fonts(mut sh)
-        let scene = ui.Scene.new<Msg>(1280.0, 760.0)
+        let scene = ui.Scene.new<Msg>(open_w, open_h)
         let ev_buf = Vec.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
         let text = ui.OutlineText {}
+        let win_state_dirty = false
+        let win_state_dirty_ns = 0u64
+        let saw_window_frame = false
 
         loop {
             if poll_background(mut state, pool, mpv_player, mut sh) {
@@ -2127,9 +2150,37 @@ pub fn main() -> u8 {
             let active = scene.wants_frame()
             if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
                 let _ = sh.present(mut scene, kind, active)
+                saw_window_frame = true
             }
             if scene.quit {
                 break
+            }
+
+            // Track live maximized state and unmaximized window size to persist across restarts.
+            if !state.demo_mode && saw_window_frame && !state.is_fullscreen {
+                let cur_max = sh.is_maximized()
+                if cur_max != state.window_maximized {
+                    state.window_maximized = cur_max
+                    win_state_dirty = true
+                    win_state_dirty_ns = std.perf.now_ns()
+                }
+                if !cur_max {
+                    let cur_vp = scene.vp()
+                    let cw = cur_vp.w.to_u32()
+                    let ch = cur_vp.h.to_u32()
+                    if cw >= 960u32 && cw <= 7680u32 && ch >= 600u32 && ch <= 4320u32 {
+                        if cw != state.window_w || ch != state.window_h {
+                            state.window_w = cw
+                            state.window_h = ch
+                            win_state_dirty = true
+                            win_state_dirty_ns = std.perf.now_ns()
+                        }
+                    }
+                }
+                if win_state_dirty && std.perf.now_ns() - win_state_dirty_ns >= 800_000_000u64 {
+                    win_state_dirty = false
+                    save_current_config(state)
+                }
             }
 
             let wait_ms = if state.screen == .Player && state.now_playing.snapshot.is_active() {

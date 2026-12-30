@@ -67,6 +67,14 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.11" date="2026-12-31">
+      <description>
+        <ul>
+          <li>Fix half-empty layout when resizing or maximizing the window: views now mark viewport reads properly so resizes immediately rebuild grid columns, and column caps expand cleanly for wide/1440p/4K displays</li>
+          <li>Remember window size and maximized state across restarts on both Wayland and X11</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.10" date="2026-12-31">
       <description>
         <ul>

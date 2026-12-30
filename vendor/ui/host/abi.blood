@@ -431,6 +431,8 @@ pub extern service WindowHost {
     fn set_min_size(host: u64, min_w_pt: f32, min_h_pt: f32) -> u64 = "blood_ui_set_min_size"
     fn set_cursor(host: u64, kind: u32) -> u64 = "blood_ui_set_cursor"
     fn set_cursor_hidden(host: u64, hidden: u32) -> u64 = "blood_ui_set_cursor_hidden"
+    fn set_maximized(host: u64, maximized: u32) -> u64 = "blood_ui_set_maximized"
+    fn is_maximized(host: u64) -> u64 = "blood_ui_is_maximized"
     /// Publishes projected logical-point overlay hit rects (`rects[i].rect = [x, y, w, h]`, `radii`
     /// ignored), partitioned so `rects[0..blocking_len]` are `blocks_input: true` containers (which
     /// also block keyboard/drag delivery to covered hosted sibling views) and `rects[blocking_len..]`

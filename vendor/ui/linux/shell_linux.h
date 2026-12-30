@@ -179,6 +179,9 @@ typedef struct LinuxShell {
     int32_t               pending_w, pending_h;
     bool                  pending_full;
     bool                  acked_full; // the last acked configure was fullscreen
+    bool                  maximized;
+    bool                  pending_max;
+    bool                  acked_max; // the last acked configure was maximized
     double                ptr_x, ptr_y;
     bool                  axis_fine;
 
@@ -201,7 +204,7 @@ typedef struct LinuxShell {
     xcb_window_t      xroot;
     bool              x11_positioned;
     uint16_t          xscr_w, xscr_h;
-    xcb_atom_t        wm_protocols, wm_delete, net_state, net_full, net_above, net_workarea;
+    xcb_atom_t        wm_protocols, wm_delete, net_state, net_full, net_max_h, net_max_v, net_above, net_workarea;
     uint32_t          x11_last_rel_time;
     uint8_t           x11_last_rel_detail;
     bool              x11_has_rel;
@@ -249,6 +252,7 @@ typedef struct LinuxShell {
     uint8_t           x11_withdraw_state; // 0 = idle, 1 = pending, 2 = show pending
     bool              x11_mapped;         // non-synthetic MapNotify seen since open or last hide
     bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped
+    bool              x11_acked_max;      // last WM-observed _NET_WM_STATE_MAXIMIZED_{HORZ,VERT} while mapped
 
     pthread_mutex_t mu;
     bool            mu_init;
@@ -342,6 +346,8 @@ UI_LINUX_INTERNAL bool     wayland_frame_ready(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_clear_remap_backoff(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t wayland_set_maximized(LinuxShell *s, bool maximized);
+UI_LINUX_INTERNAL uint64_t wayland_is_maximized(const LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor_hidden(LinuxShell *s, bool hidden);
@@ -362,6 +368,8 @@ UI_LINUX_INTERNAL void     x11_wait(LinuxShell *s, uint64_t host, int timeout);
 UI_LINUX_INTERNAL void     x11_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_window_level(LinuxShell *s, uint64_t level);
 UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t x11_set_maximized(LinuxShell *s, bool maximized);
+UI_LINUX_INTERNAL uint64_t x11_is_maximized(LinuxShell *s);
 UI_LINUX_INTERNAL void     x11_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t x11_set_cursor_hidden(LinuxShell *s, bool hidden);

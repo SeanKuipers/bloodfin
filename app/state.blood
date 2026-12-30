@@ -441,6 +441,9 @@ pub struct AppState {
     pub needs_clear_video: bool = false
     pub hud_visible: bool = true
     pub is_fullscreen: bool = false
+    pub window_w: u32 = 1280u32
+    pub window_h: u32 = 760u32
+    pub window_maximized: bool = false
     pub cursor_hidden: bool = false
     pub show_stats_overlay: bool = false
     pub hud_last_active_ns: u64 = 0

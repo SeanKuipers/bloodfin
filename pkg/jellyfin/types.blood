@@ -245,6 +245,9 @@ pub struct AppConfig {
     pub cache_secs: u32 = 45u32
     pub skip_mode: str = "ask"
     pub playback_speed: f64 = 1.0
+    pub window_w: u32 = 1280u32
+    pub window_h: u32 = 760u32
+    pub window_maximized: bool = false
     pub preferred_audio_lang: str = ""
     pub preferred_sub_lang: str = ""
     pub hidden_next_up_series: Vec<str> = []
