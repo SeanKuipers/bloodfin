@@ -12,6 +12,9 @@ priv fn save_current_config(s: AppState) needs { std.sys.Env, std.sys.Fs } {
             access_token: sess.access_token.clone()
             device_id: sess.device_id.clone()
             video_quality: quality
+            cache_secs: s.cache_secs
+            skip_mode: s.skip_mode.clone()
+            playback_speed: s.playback_speed
             preferred_audio_lang: s.preferred_audio_lang.clone()
             preferred_sub_lang: s.preferred_sub_lang.clone()
             hidden_next_up_series: [sid.clone() for sid in s.hidden_next_up_series]
@@ -21,6 +24,9 @@ priv fn save_current_config(s: AppState) needs { std.sys.Env, std.sys.Fs } {
             server_url: s.server_url.clone()
             device_id: s.device_id.clone()
             video_quality: quality
+            cache_secs: s.cache_secs
+            skip_mode: s.skip_mode.clone()
+            playback_speed: s.playback_speed
             preferred_audio_lang: s.preferred_audio_lang.clone()
             preferred_sub_lang: s.preferred_sub_lang.clone()
             hidden_next_up_series: [sid.clone() for sid in s.hidden_next_up_series]
@@ -463,11 +469,15 @@ priv fn launch_playback(
         sid: mpv_sid
         render_w: rw
         render_h: rh
+        cache_secs: s.cache_secs
     })
 
     if rc < 0 {
         s.error_line = "Failed to start libmpv playback (code ${rc})."
         return
+    }
+    if s.playback_speed >= 0.25 && s.playback_speed <= 4.0 && (s.playback_speed - 1.0).abs() > 0.01 {
+        p.set_speed(s.playback_speed)
     }
 
     let cached_next: Option<jellyfin.MediaItem> = if is_episode {
@@ -577,6 +587,27 @@ priv fn stop_playback_and_return(
     }
 }
 
+priv fn execute_skip_segment(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    p: player.Player,
+    kind: jellyfin.SegmentKind,
+    end_sec: f64,
+    auto: bool,
+) needs { jellyfin.CurlSys, player.MpvSys } {
+    let dur = s.now_playing.snapshot.duration_sec
+    if kind == .Outro && dur > 30.0 && end_sec + 5.0 >= dur {
+        if s.now_playing.next_episode is .Some(next_ep) {
+            let target = next_ep.clone_item()
+            start_next_episode(mut s, pool, p, target)
+            return
+        }
+    }
+    p.seek_abs(end_sec)
+    let prefix = if auto { "AUTO-SKIPPED" } else { "SKIPPED" }
+    show_toast(mut s, "${prefix} ${kind.short_name()}")
+}
+
 priv fn start_next_episode(
     mut s: AppState,
     pool: jellyfin.AsyncHttp,
@@ -629,7 +660,15 @@ priv fn handle_http_done(
             .Poster { key, .. } => {
                 s.posters.mark_failed(key)
             }
-            .MediaSegments { .. } | .UpNextEpisodes { .. } | .DetailSimilar { .. } | .CollectionItems { .. } | .FireAndForget => ()
+            .MediaSegments { item_id } => {
+                // Fallback to the intro-skipper/intro-skipper plugin endpoint if /MediaSegments fails.
+                if s.now_playing.item_id == item_id && s.now_playing.segments.is_empty() {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.intro_skipper_segments_request(sess, item_id), .IntroSkipperSegments { item_id })
+                    }
+                }
+            }
+            .IntroSkipperSegments { .. } | .UpNextEpisodes { .. } | .DetailSimilar { .. } | .CollectionItems { .. } | .FireAndForget => ()
             .QuickConnectPoll => ()
             .QuickConnectInit => {
                 s.qc_active = false
@@ -872,7 +911,21 @@ priv fn handle_http_done(
         }
         .MediaSegments { item_id } => {
             if s.now_playing.item_id == item_id {
+                let parsed_count = 0u64
                 if (try jellyfin.parse_media_segments(done.body.view_of())) is .Ok(segs) {
+                    parsed_count = segs.len()
+                    s.now_playing.segments = move segs
+                }
+                if parsed_count == 0u64 {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.intro_skipper_segments_request(sess, item_id), .IntroSkipperSegments { item_id })
+                    }
+                }
+            }
+        }
+        .IntroSkipperSegments { item_id } => {
+            if s.now_playing.item_id == item_id && s.now_playing.segments.is_empty() {
+                if (try jellyfin.parse_intro_skipper_segments(done.body.view_of())) is .Ok(segs) {
                     s.now_playing.segments = move segs
                 }
             }
@@ -1059,6 +1112,42 @@ priv fn handle_msg(
                 s.hud_visible = true
                 s.hud_last_active_ns = std.perf.now_ns()
                 show_toast(mut s, if s.video_1080p { "SHARPNESS: 1080P" } else { "SHARPNESS: 720P" })
+            }
+        }
+        .CycleCacheSecs => {
+            let next: u32 = if s.cache_secs < 45u32 {
+                45u32
+            } else if s.cache_secs < 90u32 {
+                90u32
+            } else if s.cache_secs < 180u32 {
+                180u32
+            } else {
+                15u32
+            }
+            s.cache_secs = next
+            p.set_cache_secs(next)
+            if !s.demo_mode {
+                save_current_config(s)
+            }
+            if s.screen == .Player {
+                show_toast(mut s, "BUFFER CACHE: ${next}s")
+            }
+        }
+        .CycleSkipMode => {
+            let next = if s.skip_mode == "ask" {
+                "auto"
+            } else if s.skip_mode == "auto" {
+                "off"
+            } else {
+                "ask"
+            }
+            s.skip_mode = next
+            if !s.demo_mode {
+                save_current_config(s)
+            }
+            if s.screen == .Player {
+                let lbl = if s.skip_mode == "auto" { "AUTO" } else if s.skip_mode == "off" { "OFF" } else { "ASK" }
+                show_toast(mut s, "INTRO/OUTRO SKIP: ${lbl}")
             }
         }
         .SetMoviesView { view_id } => {
@@ -1520,10 +1609,17 @@ priv fn handle_msg(
             s.scrub_hover_ratio = .None
         }
         .PlayerSkipIntro { end_sec } => {
-            s.hud_visible = true
-            s.hud_last_active_ns = std.perf.now_ns()
-            p.seek_abs(end_sec)
-            show_toast(mut s, "SKIPPED INTRO")
+            execute_skip_segment(mut s, pool, p, .Intro, end_sec, false)
+        }
+        .PlayerSkipSegment { kind, end_sec } => {
+            execute_skip_segment(mut s, pool, p, kind, end_sec, false)
+        }
+        .PlayerSkipActiveSegment => {
+            if s.skip_mode != "off" {
+                if s.now_playing.active_skip_segment() is .Some(seg) {
+                    execute_skip_segment(mut s, pool, p, seg.kind, jellyfin.ticks_to_seconds(seg.end_ticks), false)
+                }
+            }
         }
         .PlayerTogglePopover { popover } => {
             s.hud_visible = true
@@ -1608,7 +1704,11 @@ priv fn handle_msg(
                 1.0
             }
             p.set_speed(next)
+            s.playback_speed = next
             s.now_playing.snapshot.speed = next.to_f32()
+            if !s.demo_mode {
+                save_current_config(s)
+            }
             show_toast(mut s, "SPEED: ${format_speed_label(next)}")
         }
         .PlayerSubDelayRel { delta_sec } => {
@@ -1752,6 +1852,17 @@ priv fn poll_background(
                 changed = true
             }
             s.now_playing.snapshot = snap
+
+            // Auto-skip Intro / Outro / Recap / Commercial when skip_mode == "auto".
+            if s.screen == .Player && s.skip_mode == "auto" && !snap.is_paused() && s.video_uploaded {
+                if s.now_playing.active_skip_segment() is .Some(seg) {
+                    if seg.start_ticks != s.now_playing.last_auto_skipped_start {
+                        s.now_playing.last_auto_skipped_start = seg.start_ticks
+                        execute_skip_segment(mut s, pool, p, seg.kind, jellyfin.ticks_to_seconds(seg.end_ticks), true)
+                        changed = true
+                    }
+                }
+            }
 
             // Auto-hide player HUD quickly when fullscreen (1.0s) and after 2.0s when windowed.
             if s.screen == .Player && s.hud_visible && !snap.is_paused() && s.video_uploaded && s.player_popover == .None && !s.scrub_dragging {
@@ -1945,11 +2056,17 @@ pub fn main() -> u8 {
             move d
         } else {
             let cfg = jellyfin.load_config()
+            let init_cache = if cfg.cache_secs >= 10u32 && cfg.cache_secs <= 600u32 { cfg.cache_secs } else { 45u32 }
+            let init_skip = if cfg.skip_mode == "auto" || cfg.skip_mode == "off" { cfg.skip_mode.clone() } else { "ask" }
+            let init_speed = if cfg.playback_speed >= 0.25 && cfg.playback_speed <= 4.0 { cfg.playback_speed } else { 1.0 }
             let s = AppState {
                 server_url: cfg.server_url.clone()
                 username: cfg.username.clone()
                 device_id: cfg.device_id.clone()
                 video_1080p: cfg.video_quality == "1080p"
+                cache_secs: init_cache
+                skip_mode: init_skip
+                playback_speed: init_speed
                 preferred_audio_lang: cfg.preferred_audio_lang.clone()
                 preferred_sub_lang: cfg.preferred_sub_lang.clone()
                 hidden_next_up_series: [sid.clone() for sid in cfg.hidden_next_up_series]

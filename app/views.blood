@@ -227,6 +227,8 @@ priv fn draw_topbar(s: AppState, mut v: ui.View<Msg>) {
     let st_muted = v.style(style_text_muted())
     let st_ghost = v.style(style_btn_ghost())
     let st_qual = v.style(style_btn_pill(s.video_1080p))
+    let st_skip_opt = v.style(style_btn_pill(s.skip_mode == "auto"))
+    let skip_lbl = if s.skip_mode == "auto" { "SKIP: AUTO" } else if s.skip_mode == "off" { "SKIP: OFF" } else { "SKIP: ASK" }
 
     let tab_home = v.style(style_btn_tab(s.screen == .Home))
     let tab_movies = v.style(style_btn_tab(s.screen == .Movies))
@@ -258,6 +260,8 @@ priv fn draw_topbar(s: AppState, mut v: ui.View<Msg>) {
             if s.session is .Some(sess) {
                 v.text("user", "${sess.username}", st_muted)
             }
+            v.button_styled("skip_opt", skip_lbl, st_skip_opt, .CycleSkipMode)
+            v.button_styled("buf", "BUF ${s.cache_secs}s", st_ghost, .CycleCacheSecs)
             v.button_styled("qual", if s.video_1080p { "1080P" } else { "720P" }, st_qual, .ToggleVideoQuality)
             v.button_styled("refresh", "SYNC", st_ghost, .RefreshHome)
             v.button_styled("signout", "SIGN OUT", st_ghost, .SignOut)
@@ -1474,9 +1478,9 @@ priv fn draw_player_stats_overlay(s: AppState, mut v: ui.View<Msg>) {
 
     let cache_s = format_tenths(snap.cache_sec.to_f64())
     let buf_str = if snap.is_buffering() || !s.video_uploaded {
-        "BUFFERING (${cache_s}s cached)"
+        "BUFFERING (${cache_s}s / ${s.cache_secs}s)"
     } else {
-        "READY · ${cache_s}s cached"
+        "READY · ${cache_s}s / ${s.cache_secs}s"
     }
 
     let dec_str = if snap.is_hwdec() {
@@ -1571,6 +1575,9 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let st_ghost = v.style(style_btn_ghost())
     let st_qual = v.style(style_btn_pill(s.video_1080p))
     let st_info = v.style(style_btn_pill(s.show_stats_overlay))
+    let st_skip_mode = v.style(style_btn_pill(s.skip_mode == "auto"))
+    let skip_mode_lbl = if s.skip_mode == "auto" { "SKIP: AUTO" } else if s.skip_mode == "off" { "SKIP: OFF" } else { "SKIP: ASK" }
+    let active_skip: Option<jellyfin.MediaSegment> = if s.skip_mode != "off" { np.active_skip_segment() } else { .None }
     let st_aud_btn = v.style(style_btn_pill(s.player_popover == .Audio))
     let st_sub_btn = v.style(style_btn_pill(s.player_popover == .Subtitles))
     let st_track = v.style(style_progress_track())
@@ -1643,6 +1650,7 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
         v.key(.Char { ch: ']' }, ui.Mods {}, .PlayerCycleSpeed)
         v.key(.Char { ch: 'i' }, ui.Mods {}, .PlayerToggleStats)
         v.key(.Char { ch: 'I' }, ui.Mods {}, .PlayerToggleStats)
+        v.key(.Enter, ui.Mods {}, .PlayerSkipActiveSegment)
         v.key(.Char { ch: 'q' }, ui.Mods {}, .PlayerEscape)
         v.key(.Escape, ui.Mods {}, .PlayerEscape)
 
@@ -1693,6 +1701,8 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     }
                     v.row("p_right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                         v.button_styled("p_info", "INFO", st_info, .PlayerToggleStats)
+                        v.button_styled("p_skip_mode", skip_mode_lbl, st_skip_mode, .CycleSkipMode)
+                        v.button_styled("p_buf", "BUF ${s.cache_secs}s", st_ghost, .CycleCacheSecs)
                         v.button_styled("p_qual", if s.video_1080p { "1080P" } else { "720P" }, st_qual, .ToggleVideoQuality)
                         if np.next_episode is .Some(_) {
                             v.button_styled("p_next_ep", "NEXT EP ->", st_crimson, .PlayerPlayNextEpisode)
@@ -1786,8 +1796,14 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                             v.button_styled("p_b10", "-10s", st_ghost, .PlayerSeekRel { delta_sec: -10.0 })
                             v.button_styled("p_f10", "+10s", st_ghost, .PlayerSeekRel { delta_sec: 10.0 })
                             v.button_styled("p_f30", "+30s", st_ghost, .PlayerSeekRel { delta_sec: 30.0 })
-                            if np.active_intro_end_sec() is .Some(end_sec) {
-                                v.button_styled("p_skip", "SKIP INTRO ->", st_crimson, .PlayerSkipIntro { end_sec })
+                            if active_skip is .Some(seg) {
+                                let end_sec = jellyfin.ticks_to_seconds(seg.end_ticks)
+                                let btn_lbl = if seg.kind == .Outro && np.next_episode.is_some() && np.snapshot.duration_sec > 30.0 && end_sec + 5.0 >= np.snapshot.duration_sec {
+                                    "SKIP OUTRO / NEXT ->"
+                                } else {
+                                    seg.kind.skip_label()
+                                }
+                                v.button_styled("p_skip", btn_lbl, st_crimson, .PlayerSkipSegment { kind: seg.kind, end_sec })
                             }
                             v.text("p_tc", "${pos_s} / ${dur_s}", st_meta)
                         }
@@ -1803,7 +1819,7 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
             }
-        } else if s.show_stats_overlay || has_toast || np.active_intro_end_sec().is_some() || up_next_cd.is_some() {
+        } else if s.show_stats_overlay || has_toast || active_skip.is_some() || up_next_cd.is_some() {
             // Subtle floating overlays even while HUD is hidden (clicks on empty space still pause & wake HUD).
             v.col("p_hid_overlay", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.all(24.0) }) { mut v =>
                 v.row("p_hid_top", ui.Box { w: .Fill, h: .Hug, align: .Start, justify: .SpaceBetween }) { mut v =>
@@ -1822,8 +1838,14 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     v.rect("p_hrt_sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } })
                 }
                 v.row("p_hid_bot", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .End }) { mut v =>
-                    if np.active_intro_end_sec() is .Some(end_sec) {
-                        v.button_styled("p_skip_float", "SKIP INTRO ->", st_crimson, .PlayerSkipIntro { end_sec })
+                    if active_skip is .Some(seg) {
+                        let end_sec = jellyfin.ticks_to_seconds(seg.end_ticks)
+                        let btn_lbl = if seg.kind == .Outro && np.next_episode.is_some() && np.snapshot.duration_sec > 30.0 && end_sec + 5.0 >= np.snapshot.duration_sec {
+                            "SKIP OUTRO / NEXT ->"
+                        } else {
+                            seg.kind.skip_label()
+                        }
+                        v.button_styled("p_skip_float", btn_lbl, st_crimson, .PlayerSkipSegment { kind: seg.kind, end_sec })
                     } else if up_next_cd is .Some(cd_sec) {
                         if np.next_episode is .Some(next_ep) {
                             draw_up_next_card(next_ep, cd_sec, mut v)

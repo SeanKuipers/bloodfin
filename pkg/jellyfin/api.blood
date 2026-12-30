@@ -303,6 +303,15 @@ pub fn media_segments_request(s: Session, item_id: str) -> RequestSpec {
     }
 }
 
+/// Fallback endpoint exposed directly by the intro-skipper/intro-skipper Jellyfin plugin.
+pub fn intro_skipper_segments_request(s: Session, item_id: str) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Episode/${url_encode(item_id)}/IntroSkipperSegments"
+        auth_header: session_auth_header(s)
+    }
+}
+
 pub fn playback_start_request(s: Session, item_id: str, media_source_id: str, position_ticks: u64) -> RequestSpec {
     let body = "{\"ItemId\":${json_escape(item_id)},\"MediaSourceId\":${json_escape(media_source_id)},\"PositionTicks\":${position_ticks},\"CanSeek\":true,\"PlayMethod\":\"DirectPlay\"}"
     RequestSpec {

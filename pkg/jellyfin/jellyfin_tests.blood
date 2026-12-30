@@ -77,6 +77,14 @@ test "parse_quick_connect and parse_media_segments decode cleanly" {
     assert segs.len() == 1
     assert segs[0].kind == .Intro
     assert segs[0].end_ticks == 900_000_000
+
+    let is_json = r#"{"Introduction":{"IntroStart":12.5,"IntroEnd":95.0},"Credits":{"IntroStart":1320.0,"IntroEnd":1410.0}}"#
+    let is_segs = parse_intro_skipper_segments(std.bytes.of_str(is_json))?
+    assert is_segs.len() == 2
+    assert is_segs[0].kind == .Intro
+    assert is_segs[0].start_ticks == 125_000_000
+    assert is_segs[1].kind == .Outro
+    assert is_segs[1].end_ticks == 14_100_000_000
 }
 
 test "portrait_image and landscape_image select proper Jellyfin artwork targets" {

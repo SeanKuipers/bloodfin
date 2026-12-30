@@ -66,8 +66,10 @@ extern service MpvSys {
         sid: i64,
         render_w: u32,
         render_h: u32,
+        cache_secs: u32,
     ) -> i32 = "bf_player_play"
     fn set_resolution(handle: u64, req_w: u32, req_h: u32) = "bf_player_set_resolution"
+    fn set_cache_secs(handle: u64, cache_secs: u32) = "bf_player_set_cache_secs"
     fn poll(handle: u64, mut out: Snapshot) = "bf_player_poll"
     fn upload_frame(
         handle: u64,
@@ -117,6 +119,8 @@ pub struct LaunchOptions {
     pub render_w: u32 = VIDEO_720_W
     /// Render target height (`720` for 720p, `1080` for 1080p).
     pub render_h: u32 = VIDEO_720_H
+    /// Forward demuxer cache duration in seconds (default 45s).
+    pub cache_secs: u32 = 45u32
 }
 
 pub fn Player.open() -> Player needs { MpvSys } {
@@ -145,11 +149,16 @@ pub fn Player.play(p: Player, options: LaunchOptions) -> i32 needs { MpvSys } {
         options.sid,
         options.render_w,
         options.render_h,
+        options.cache_secs,
     )
 }
 
 pub fn Player.set_resolution(p: Player, render_w: u32, render_h: u32) needs { MpvSys } {
     if p.handle != 0 { MpvSys.set_resolution(p.handle, render_w, render_h) }
+}
+
+pub fn Player.set_cache_secs(p: Player, cache_secs: u32) needs { MpvSys } {
+    if p.handle != 0 { MpvSys.set_cache_secs(p.handle, cache_secs) }
 }
 
 pub fn Player.poll(p: Player) -> Snapshot needs { MpvSys } {

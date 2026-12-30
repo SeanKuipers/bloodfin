@@ -94,6 +94,7 @@ pub enum PendingKind {
         season_id: str
     }
     MediaSegments { item_id: str }
+    IntroSkipperSegments { item_id: str }
     Poster { key: str, shape: jellyfin.ImageShape }
     FireAndForget
 }
@@ -121,19 +122,28 @@ pub struct NowPlaying {
     pub source_bitrate: u64 = 0
     pub source_video_w: u64 = 0
     pub source_video_h: u64 = 0
+    pub last_auto_skipped_start: u64 = std.u64.MAX
 }
 
-pub fn NowPlaying.active_intro_end_sec(np: NowPlaying) -> Option<f64> {
+pub fn NowPlaying.active_skip_segment(np: NowPlaying) -> Option<jellyfin.MediaSegment> {
     if !np.snapshot.is_active() {
         return .None
     }
     let pos_ticks = jellyfin.seconds_to_ticks(np.snapshot.position_sec)
     for seg in np.segments {
-        if seg.kind == .Intro && pos_ticks >= seg.start_ticks && pos_ticks < seg.end_ticks {
-            return .Some(jellyfin.ticks_to_seconds(seg.end_ticks))
+        if seg.kind != .Unknown && pos_ticks >= seg.start_ticks && pos_ticks < seg.end_ticks {
+            return .Some(seg)
         }
     }
     .None
+}
+
+pub fn NowPlaying.active_intro_end_sec(np: NowPlaying) -> Option<f64> {
+    if np.active_skip_segment() is .Some(seg) {
+        .Some(jellyfin.ticks_to_seconds(seg.end_ticks))
+    } else {
+        .None
+    }
 }
 
 pub fn NowPlaying.up_next_countdown_sec(np: NowPlaying) -> Option<u64> {
@@ -242,6 +252,8 @@ pub enum Msg {
     GoForward
     RefreshHome
     ToggleVideoQuality
+    CycleCacheSecs
+    CycleSkipMode
 
     // Library controls
     SetMoviesView { view_id: str }
@@ -312,6 +324,8 @@ pub enum Msg {
     PlayerScrubEnd { ratio: f32 }
     PlayerScrubLeave
     PlayerSkipIntro { end_sec: f64 }
+    PlayerSkipSegment { kind: jellyfin.SegmentKind, end_sec: f64 }
+    PlayerSkipActiveSegment
     PlayerTogglePopover { popover: PlayerPopover }
     PlayerClosePopover
     PlayerPickAudio { stream_index: i64 }
@@ -348,6 +362,10 @@ pub struct AppState {
 
     // Persisted user preferences
     pub video_1080p: bool = false
+    pub cache_secs: u32 = 45u32
+    /// Segment skip mode: "ask" (show button), "auto" (auto-skip), or "off" (no prompts).
+    pub skip_mode: str = "ask"
+    pub playback_speed: f64 = 1.0
     pub preferred_audio_lang: str = ""
     pub preferred_sub_lang: str = ""
     pub hidden_next_up_series: Vec<str> = []

@@ -304,6 +304,31 @@ void bf_player_destroy(uint64_t handle) {
     free(p);
 }
 
+static void apply_cache_options(mpv_handle *m, uint32_t cache_secs, bool is_init) {
+    if (cache_secs < 10u) cache_secs = 45u;
+    if (cache_secs > 600u) cache_secs = 600u;
+    uint32_t max_mib = cache_secs * 2u;
+    if (max_mib < 24u) max_mib = 24u;
+    if (max_mib > 512u) max_mib = 512u;
+    uint32_t back_mib = max_mib / 4u;
+    if (back_mib < 8u) back_mib = 8u;
+    if (back_mib > 64u) back_mib = 64u;
+    char secs_buf[32], max_buf[32], back_buf[32];
+    snprintf(secs_buf, sizeof(secs_buf), "%u", cache_secs);
+    snprintf(max_buf, sizeof(max_buf), "%uMiB", max_mib);
+    snprintf(back_buf, sizeof(back_buf), "%uMiB", back_mib);
+    if (is_init) {
+        mpv_set_option_string(m, "cache", "yes");
+        mpv_set_option_string(m, "cache-secs", secs_buf);
+        mpv_set_option_string(m, "demuxer-max-bytes", max_buf);
+        mpv_set_option_string(m, "demuxer-max-back-bytes", back_buf);
+    } else {
+        mpv_set_property_string(m, "cache-secs", secs_buf);
+        mpv_set_property_string(m, "demuxer-max-bytes", max_buf);
+        mpv_set_property_string(m, "demuxer-max-back-bytes", back_buf);
+    }
+}
+
 int32_t bf_player_play(
     uint64_t handle,
     const uint8_t *url, size_t url_len,
@@ -314,7 +339,8 @@ int32_t bf_player_play(
     int64_t aid,
     int64_t sid,
     uint32_t render_w,
-    uint32_t render_h
+    uint32_t render_h,
+    uint32_t cache_secs
 ) {
     (void)title; (void)title_len;
     BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
@@ -386,10 +412,7 @@ int32_t bf_player_play(
     mpv_set_option_string(m, "sws-scaler", "fast-bilinear");
     mpv_set_option_string(m, "sws-fast", "yes");
     mpv_set_option_string(m, "vd-lavc-threads", "4");
-    mpv_set_option_string(m, "cache", "yes");
-    mpv_set_option_string(m, "cache-secs", "10");
-    mpv_set_option_string(m, "demuxer-max-bytes", "16MiB");
-    mpv_set_option_string(m, "demuxer-max-back-bytes", "4MiB");
+    apply_cache_options(m, cache_secs, true);
 
     if (auth_header && auth_len > 0) {
         char *auth_s = dup_str(auth_header, auth_len);
@@ -882,6 +905,12 @@ void bf_player_adjust_volume(uint64_t handle, double delta) {
 
 void bf_player_show_osd(uint64_t handle, const uint8_t *msg, size_t msg_len) {
     (void)handle; (void)msg; (void)msg_len;
+}
+
+void bf_player_set_cache_secs(uint64_t handle, uint32_t cache_secs) {
+    BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+    if (!p || !p->mpv) return;
+    apply_cache_options(p->mpv, cache_secs, false);
 }
 
 void bf_player_stop(uint64_t handle) {

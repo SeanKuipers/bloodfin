@@ -339,3 +339,35 @@ pub fn parse_media_segments(bytes: [u8]) -> Vec<MediaSegment> fails { std.json.B
     }
     out
 }
+
+priv fn push_intro_skipper_entry(
+    c: std.json.Cursor,
+    field: str,
+    kind: SegmentKind,
+    mut out: Vec<MediaSegment>,
+) {
+    let f = try c.opt_field(field)
+    if f is .Ok(.Some(obj)) {
+        let start_s = opt_f64_safe(obj, "IntroStart") ?? 0.0
+        let end_s = opt_f64_safe(obj, "IntroEnd") ?? 0.0
+        if end_s > start_s && end_s > 0.5 {
+            out.push(MediaSegment {
+                kind
+                start_ticks: seconds_to_ticks(start_s)
+                end_ticks: seconds_to_ticks(end_s)
+            })
+        }
+    }
+}
+
+/// Parse `GET /Episode/{id}/IntroSkipperSegments` returned by the intro-skipper plugin.
+pub fn parse_intro_skipper_segments(bytes: [u8]) -> Vec<MediaSegment> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let out: Vec<MediaSegment> = []
+    push_intro_skipper_entry(c, "Introduction", .Intro, mut out)
+    push_intro_skipper_entry(c, "Credits", .Outro, mut out)
+    push_intro_skipper_entry(c, "Recap", .Recap, mut out)
+    push_intro_skipper_entry(c, "Preview", .Preview, mut out)
+    push_intro_skipper_entry(c, "Commercial", .Commercial, mut out)
+    out
+}

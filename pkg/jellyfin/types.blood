@@ -242,6 +242,9 @@ pub struct AppConfig {
     pub access_token: str = ""
     pub device_id: str = ""
     pub video_quality: str = "720p"
+    pub cache_secs: u32 = 45u32
+    pub skip_mode: str = "ask"
+    pub playback_speed: f64 = 1.0
     pub preferred_audio_lang: str = ""
     pub preferred_sub_lang: str = ""
     pub hidden_next_up_series: Vec<str> = []
@@ -291,12 +294,34 @@ pub fn StreamKind.from_wire(raw: str) -> StreamKind {
 
 pub fn SegmentKind.from_wire(raw: str) -> SegmentKind {
     match raw {
-        "Intro" => .Intro
-        "Outro" => .Outro
+        "Intro" | "Introduction" => .Intro
+        "Outro" | "Credits" => .Outro
         "Recap" => .Recap
         "Preview" => .Preview
         "Commercial" => .Commercial
         _ => .Unknown
+    }
+}
+
+pub fn SegmentKind.skip_label(k: SegmentKind) -> str {
+    match k {
+        .Intro => "SKIP INTRO ->"
+        .Outro => "SKIP OUTRO ->"
+        .Recap => "SKIP RECAP ->"
+        .Preview => "SKIP PREVIEW ->"
+        .Commercial => "SKIP AD ->"
+        .Unknown => "SKIP ->"
+    }
+}
+
+pub fn SegmentKind.short_name(k: SegmentKind) -> str {
+    match k {
+        .Intro => "INTRO"
+        .Outro => "OUTRO"
+        .Recap => "RECAP"
+        .Preview => "PREVIEW"
+        .Commercial => "AD"
+        .Unknown => "SEGMENT"
     }
 }
 
