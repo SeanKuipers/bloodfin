@@ -168,6 +168,27 @@ priv fn parse_item_cursor(c: std.json.Cursor) -> MediaItem {
         }
     }
 
+    let people: Vec<PersonCredit> = []
+    let ppl_res = try c.opt_field("People")
+    if ppl_res is .Ok(.Some(arr)) {
+        let cur = arr
+        loop {
+            if people.len() >= 12u64 { break }
+            let next_res = try cur.next_elem()
+            let .Ok(.Some(elem)) = next_res else { break }
+            let p_name = opt_str_safe(elem, "Name")
+            let p_kind = opt_str_safe(elem, "Type")
+            if !p_name.is_empty() && (p_kind == "Actor" || p_kind == "Director" || p_kind == "Writer" || p_kind.is_empty()) {
+                people.push(PersonCredit {
+                    id: opt_str_safe(elem, "Id")
+                    name: p_name
+                    role: opt_str_safe(elem, "Role")
+                    kind: p_kind
+                })
+            }
+        }
+    }
+
     MediaItem {
         id: opt_str_safe(c, "Id")
         name: opt_str_safe(c, "Name")
@@ -199,6 +220,7 @@ priv fn parse_item_cursor(c: std.json.Cursor) -> MediaItem {
         video_codec
         video_resolution: video_res
         audio_summary: audio_sum
+        people
     }
 }
 

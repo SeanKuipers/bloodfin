@@ -83,11 +83,43 @@ pub struct QuickConnectState {
     pub authenticated: bool = false
 }
 
-/// A top-level Jellyfin library view (e.g. Movies, TV Shows).
+/// A top-level Jellyfin library view (e.g. Movies, TV Shows, Collections).
 pub struct LibraryView {
     pub id: str
     pub name: str
     pub collection_type: str
+}
+
+pub fn LibraryView.clone_view(vw: LibraryView) -> LibraryView {
+    LibraryView {
+        id: vw.id.clone()
+        name: vw.name.clone()
+        collection_type: vw.collection_type.clone()
+    }
+}
+
+pub fn LibraryView.is_video_library(vw: LibraryView) -> bool {
+    match vw.collection_type {
+        "movies" | "tvshows" | "boxsets" | "homevideos" | "" => true
+        _ => false
+    }
+}
+
+/// Cast or crew credit attached to a Jellyfin Movie, Series, or Episode.
+pub struct PersonCredit {
+    pub id: str = ""
+    pub name: str = ""
+    pub role: str = ""
+    pub kind: str = ""
+}
+
+pub fn PersonCredit.clone_person(p: PersonCredit) -> PersonCredit {
+    PersonCredit {
+        id: p.id.clone()
+        name: p.name.clone()
+        role: p.role.clone()
+        kind: p.kind.clone()
+    }
 }
 
 /// One video, audio, or subtitle track inside a `MediaSource`.
@@ -184,6 +216,7 @@ pub struct MediaItem {
     pub video_codec: str = ""
     pub video_resolution: str = ""
     pub audio_summary: str = ""
+    pub people: Vec<PersonCredit> = []
 }
 
 /// Resolved playback target ready for `player`.
@@ -510,6 +543,7 @@ pub fn MediaItem.clone_item(item: MediaItem) -> MediaItem {
         video_codec: item.video_codec.clone()
         video_resolution: item.video_resolution.clone()
         audio_summary: item.audio_summary.clone()
+        people: [p.clone_person() for p in item.people]
     }
 }
 

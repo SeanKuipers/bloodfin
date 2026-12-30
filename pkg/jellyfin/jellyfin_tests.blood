@@ -122,3 +122,24 @@ test "portrait_image and landscape_image select proper Jellyfin artwork targets"
     assert mov_port.image_type == "Primary"
     assert mov_port.tag == "mov_poster"
 }
+
+test "parse_item extracts People credits and LibraryView filters video libraries" {
+    let sample = r#"{
+        "Id": "m9",
+        "Name": "Arrival",
+        "Type": "Movie",
+        "People": [
+            { "Id": "p1", "Name": "Denis Villeneuve", "Type": "Director", "Role": "" },
+            { "Id": "p2", "Name": "Amy Adams", "Type": "Actor", "Role": "Louise Banks" }
+        ]
+    }"#
+    let item = parse_item(std.bytes.of_str(sample))?
+    assert item.people.len() == 2
+    assert item.people[0].name == "Denis Villeneuve"
+    assert item.people[0].kind == "Director"
+    assert item.people[1].role == "Louise Banks"
+
+    assert (LibraryView { id: "1", name: "Movies", collection_type: "movies" }).is_video_library()
+    assert (LibraryView { id: "2", name: "Collections", collection_type: "boxsets" }).is_video_library()
+    assert !(LibraryView { id: "3", name: "Music", collection_type: "music" }).is_video_library()
+}

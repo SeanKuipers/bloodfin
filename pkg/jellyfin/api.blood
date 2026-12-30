@@ -217,10 +217,35 @@ pub fn library_items_request(
         .Unwatched => "&Filters=IsUnplayed"
         .Favorites => "&Filters=IsFavorite"
     }
+    let item_types_q = if item_types.is_empty() { "" } else { "&IncludeItemTypes=${item_types}" }
     let parent_q = if parent_id.is_empty() { "" } else { "&ParentId=${url_encode(parent_id)}" }
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Users/${s.user_id}/Items?Recursive=true&IncludeItemTypes=${item_types}${parent_q}&SortBy=${sort_q}${filter_q}&StartIndex=${start_index}&Limit=${limit}&Fields=Overview,UserData,MediaSources,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
+        url: "${s.server_url}/Users/${s.user_id}/Items?Recursive=true${item_types_q}${parent_q}&SortBy=${sort_q}${filter_q}&StartIndex=${start_index}&Limit=${limit}&Fields=Overview,UserData,MediaSources,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn collection_items_request(s: Session, boxset_id: str) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Items?ParentId=${url_encode(boxset_id)}&SortBy=PremiereDate,ProductionYear,SortName&SortOrder=Ascending&Fields=Overview,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn similar_items_request(s: Session, item_id: str, limit: u64) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Items/${url_encode(item_id)}/Similar?UserId=${s.user_id}&Limit=${limit}&Fields=Overview,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn person_items_request(s: Session, person_id: str, limit: u64) -> RequestSpec {
+    RequestSpec {
+        method: .Get
+        url: "${s.server_url}/Users/${s.user_id}/Items?PersonIds=${url_encode(person_id)}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=ProductionYear,SortName&SortOrder=Descending&Limit=${limit}&Fields=Overview,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -229,7 +254,7 @@ pub fn search_request(s: Session, query: str, limit: u64) -> RequestSpec {
     let q = url_encode(query)
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Users/${s.user_id}/Items?SearchTerm=${q}&Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=${limit}&Fields=Overview,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
+        url: "${s.server_url}/Users/${s.user_id}/Items?SearchTerm=${q}&Recursive=true&IncludeItemTypes=Movie,Series,Episode,BoxSet&Limit=${limit}&Fields=Overview,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -254,7 +279,7 @@ pub fn episodes_request(s: Session, series_id: str, season_id: str) -> RequestSp
     let season_q = if season_id.is_empty() { "" } else { "&SeasonId=${url_encode(season_id)}" }
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Shows/${url_encode(series_id)}/Episodes?UserId=${s.user_id}${season_q}&Fields=Overview,MediaSources,UserData"
+        url: "${s.server_url}/Shows/${url_encode(series_id)}/Episodes?UserId=${s.user_id}${season_q}&Fields=Overview,MediaSources,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Thumb"
         auth_header: session_auth_header(s)
     }
 }
@@ -319,6 +344,14 @@ pub fn set_played_request(s: Session, item_id: str, played: bool) -> RequestSpec
     RequestSpec {
         method: if played { .Post } else { .Delete }
         url: "${s.server_url}/Users/${s.user_id}/PlayedItems/${url_encode(item_id)}"
+        auth_header: session_auth_header(s)
+    }
+}
+
+pub fn set_favorite_request(s: Session, item_id: str, favorite: bool) -> RequestSpec {
+    RequestSpec {
+        method: if favorite { .Post } else { .Delete }
+        url: "${s.server_url}/Users/${s.user_id}/FavoriteItems/${url_encode(item_id)}"
         auth_header: session_auth_header(s)
     }
 }

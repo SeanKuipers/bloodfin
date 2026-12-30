@@ -977,6 +977,12 @@ pub fn Window.set_glass(mut sh: ui.Window, knobs: ui.GlassKnobs) -> bool needs {
     ui.WindowHost.set_glass(sh.core.host_handle(), one) == 1u64
 }
 
+/// Marks an external slot active after a direct native upload into `Window.host_handle()`.
+@budget(max_heap_allocs: 0)
+pub fn Window.mark_external_ready(mut sh: ui.Window, slot: ui.ExternalSlot) -> bool needs { ui.WindowHost } {
+    sh.replace_slot(slot, true)
+}
+
 /// Uploads `w` by `h` straight-alpha sRGB pixels to external slot `slot` (`CAP_EXTERNAL_TEX`).
 @budget(max_heap_allocs: 0)
 pub fn Window.upload_external(mut sh: ui.Window, slot: ui.ExternalSlot, pixels: [u8], w: u64, h: u64, order: ui.PixelOrder) -> bool needs { ui.WindowHost } {

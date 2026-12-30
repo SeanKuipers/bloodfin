@@ -26,7 +26,7 @@ pub struct Snapshot {
     pub sub_delay: f32 = 0.0
     pub aid: i32 = -1
     pub sid: i32 = -1
-    priv _pad3: i32 = 0
+    pub video_aspect: f32 = 0.0
     pub frame_seq: u64 = 0
 }
 
@@ -62,6 +62,12 @@ extern service MpvSys {
     ) -> i32 = "bf_player_play"
     fn set_resolution(handle: u64, req_w: u32, req_h: u32) = "bf_player_set_resolution"
     fn poll(handle: u64, mut out: Snapshot) = "bf_player_poll"
+    fn upload_frame(
+        handle: u64,
+        ui_host: u64,
+        slot: u64,
+        mut last_seq: u64,
+    ) -> i32 = "bf_player_upload_frame"
     fn copy_frame(
         handle: u64,
         mut last_seq: u64,
@@ -145,6 +151,19 @@ pub fn Player.poll(p: Player) -> Snapshot needs { MpvSys } {
         MpvSys.poll(p.handle, mut snap)
     }
     snap
+}
+
+/// Uploads the latest rendered RGBA8 frame directly from C into `ui_host` external `slot` (zero copy).
+pub fn Player.upload_frame(
+    p: Player,
+    ui_host: u64,
+    slot: u64,
+    mut last_seq: u64,
+) -> bool needs { MpvSys } {
+    if p.handle == 0 || ui_host == 0 {
+        return false
+    }
+    MpvSys.upload_frame(p.handle, ui_host, slot, mut last_seq) != 0
 }
 
 /// Copies the latest decoded RGBA8 video frame into `out` when newer than `last_seq`.

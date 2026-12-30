@@ -216,6 +216,30 @@ priv fn fetch_shows_page(mut s: AppState, pool: jellyfin.AsyncHttp) needs { jell
     submit_req(mut s, pool, req, .ShowsPage)
 }
 
+priv fn fetch_library_page(mut s: AppState, pool: jellyfin.AsyncHttp) needs { jellyfin.CurlSys } {
+    let .Some(sess) = s.session else { return }
+    if s.active_lib_ix >= s.libraries.len() {
+        return
+    }
+    let vw = s.libraries[s.active_lib_ix]
+    let item_types = match vw.collection_type {
+        "movies" => "Movie"
+        "tvshows" => "Series"
+        "boxsets" => "BoxSet"
+        _ => "Movie,Series,BoxSet,Video"
+    }
+    let req = jellyfin.library_items_request(
+        sess,
+        vw.id,
+        item_types,
+        s.lib_sort,
+        s.lib_filter,
+        s.lib_page * PAGE_SIZE,
+        PAGE_SIZE,
+    )
+    submit_req(mut s, pool, req, .LibraryPage)
+}
+
 priv fn open_item_detail(
     mut s: AppState,
     pool: jellyfin.AsyncHttp,
@@ -230,6 +254,8 @@ priv fn open_item_detail(
     s.detail_sources = []
     s.detail_seasons = []
     s.detail_episodes = []
+    s.detail_collection_items = []
+    s.detail_similar_items = []
     s.selected_audio_idx = -1
     s.selected_sub_idx = -1
     s.detail_show_all_audio = false
@@ -250,6 +276,7 @@ priv fn open_item_detail(
         for it in s.latest_shows {
             if it.id == item_id { s.detail_item = .Some(it.clone_item()) }
         }
+        s.detail_similar_items = [it.clone_item() for it in s.latest_movies]
         return
     }
 
@@ -257,6 +284,9 @@ priv fn open_item_detail(
     submit_req(mut s, pool, jellyfin.item_detail_request(sess, item_id), .ItemDetail)
     if kind == .Series {
         submit_req(mut s, pool, jellyfin.seasons_request(sess, item_id), .SeriesSeasons)
+        submit_req(mut s, pool, jellyfin.similar_items_request(sess, item_id, 8), .DetailSimilar { item_id: item_id.clone() })
+    } else if kind == .BoxSet {
+        submit_req(mut s, pool, jellyfin.collection_items_request(sess, item_id), .CollectionItems { item_id: item_id.clone() })
     } else {
         submit_req(mut s, pool, jellyfin.playback_info_request(sess, item_id), .PlaybackInfo {
             item_id: item_id.clone()
@@ -266,6 +296,9 @@ priv fn open_item_detail(
             series_id: ""
             season_id: ""
         })
+        if kind == .Movie {
+            submit_req(mut s, pool, jellyfin.similar_items_request(sess, item_id, 8), .DetailSimilar { item_id: item_id.clone() })
+        }
     }
 }
 
@@ -334,6 +367,10 @@ priv fn scan_visible_posters(mut s: AppState, pool: jellyfin.AsyncHttp) needs { 
             let sh = [it.clone_item() for it in s.shows_items]
             queue_images_for(mut s, pool, sh.view_of(), .Portrait, PAGE_SIZE)
         }
+        .Libraries => {
+            let lb = [it.clone_item() for it in s.lib_items]
+            queue_images_for(mut s, pool, lb.view_of(), .Portrait, PAGE_SIZE)
+        }
         .Search => {
             let sr = [it.clone_item() for it in s.search_items]
             queue_images_for(mut s, pool, sr.view_of(), .Portrait, 25)
@@ -342,6 +379,18 @@ priv fn scan_visible_posters(mut s: AppState, pool: jellyfin.AsyncHttp) needs { 
             if s.detail_item is .Some(it) {
                 let img = if it.kind == .Episode { it.landscape_image() } else { it.portrait_image() }
                 queue_image_ref(mut s, pool, img)
+            }
+            if !s.detail_episodes.is_empty() {
+                let eps = [it.clone_item() for it in s.detail_episodes]
+                queue_images_for(mut s, pool, eps.view_of(), .Landscape, 30)
+            }
+            if !s.detail_collection_items.is_empty() {
+                let cits = [it.clone_item() for it in s.detail_collection_items]
+                queue_images_for(mut s, pool, cits.view_of(), .Portrait, 30)
+            }
+            if !s.detail_similar_items.is_empty() {
+                let sims = [it.clone_item() for it in s.detail_similar_items]
+                queue_images_for(mut s, pool, sims.view_of(), .Portrait, 8)
             }
         }
         .Connect | .Player => ()
@@ -515,7 +564,7 @@ priv fn handle_http_done(
             .Poster { key, .. } => {
                 s.posters.mark_failed(key)
             }
-            .MediaSegments { .. } | .UpNextEpisodes { .. } | .FireAndForget => ()
+            .MediaSegments { .. } | .UpNextEpisodes { .. } | .DetailSimilar { .. } | .CollectionItems { .. } | .FireAndForget => ()
             .QuickConnectPoll => ()
             .QuickConnectInit => {
                 s.qc_active = false
@@ -585,12 +634,26 @@ priv fn handle_http_done(
         }
         .UserViews => {
             if (try jellyfin.parse_library_views(done.body.view_of())) is .Ok(views) {
+                let video_libs: Vec<jellyfin.LibraryView> = []
+                let boxset_ix = 0u64
+                let found_boxset = false
                 for vw in views {
+                    if vw.is_video_library() {
+                        if vw.collection_type == "boxsets" && !found_boxset {
+                            boxset_ix = video_libs.len()
+                            found_boxset = true
+                        }
+                        video_libs.push(vw.clone_view())
+                    }
                     if vw.collection_type == "movies" && s.movies_view_id.is_empty() {
                         s.movies_view_id = vw.id.clone()
                     } else if vw.collection_type == "tvshows" && s.shows_view_id.is_empty() {
                         s.shows_view_id = vw.id.clone()
                     }
+                }
+                s.libraries = move video_libs
+                if found_boxset && s.lib_items.is_empty() {
+                    s.active_lib_ix = boxset_ix
                 }
                 if s.session is .Some(sess) {
                     submit_req(mut s, pool, jellyfin.latest_request(sess, s.movies_view_id, 12), .HomeLatestMovies)
@@ -636,6 +699,13 @@ priv fn handle_http_done(
                 s.needs_poster_scan = true
             }
         }
+        .LibraryPage => {
+            if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, total)) {
+                s.lib_items = move items
+                s.lib_total = total
+                s.needs_poster_scan = true
+            }
+        }
         .SearchResults => {
             if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
                 s.search_items = move items
@@ -645,12 +715,35 @@ priv fn handle_http_done(
         .ItemDetail => {
             if (try jellyfin.parse_item(done.body.view_of())) is .Ok(item) {
                 let is_series = item.kind == .Series
+                let is_boxset = item.kind == .BoxSet
                 let item_id = item.id.clone()
                 s.detail_item = .Some(move item)
                 s.needs_poster_scan = true
-                if is_series && s.detail_seasons.is_empty() {
-                    if s.session is .Some(sess) {
+                if s.session is .Some(sess) {
+                    if is_series && s.detail_seasons.is_empty() {
                         submit_req(mut s, pool, jellyfin.seasons_request(sess, item_id), .SeriesSeasons)
+                    } else if is_boxset && s.detail_collection_items.is_empty() {
+                        submit_req(mut s, pool, jellyfin.collection_items_request(sess, item_id), .CollectionItems { item_id })
+                    }
+                }
+            }
+        }
+        .DetailSimilar { item_id } => {
+            if s.detail_item is .Some(cur) {
+                if cur.id == item_id {
+                    if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
+                        s.detail_similar_items = move items
+                        s.needs_poster_scan = true
+                    }
+                }
+            }
+        }
+        .CollectionItems { item_id } => {
+            if s.detail_item is .Some(cur) {
+                if cur.id == item_id {
+                    if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((items, _)) {
+                        s.detail_collection_items = move items
+                        s.needs_poster_scan = true
                     }
                 }
             }
@@ -672,6 +765,7 @@ priv fn handle_http_done(
         .SeasonEpisodes { .. } => {
             if (try jellyfin.parse_items_envelope(done.body.view_of())) is .Ok((eps, _)) {
                 s.detail_episodes = move eps
+                s.needs_poster_scan = true
             }
         }
         .UpNextEpisodes { current_item_id } => {
@@ -784,8 +878,13 @@ priv fn handle_msg(
             s.latest_shows = []
             s.movies_items = []
             s.shows_items = []
+            s.lib_items = []
+            s.libraries = []
             s.search_items = []
+            s.search_heading = ""
             s.detail_item = .None
+            s.detail_collection_items = []
+            s.detail_similar_items = []
             s.needs_release_posters = true
             save_current_config(s)
         }
@@ -808,6 +907,14 @@ priv fn handle_msg(
                     s.screen = .Shows
                     if s.shows_items.is_empty() && !s.demo_mode {
                         fetch_shows_page(mut s, pool)
+                    } else {
+                        s.needs_poster_scan = true
+                    }
+                }
+                .Libraries => {
+                    s.screen = .Libraries
+                    if s.lib_items.is_empty() && !s.demo_mode {
+                        fetch_library_page(mut s, pool)
                     } else {
                         s.needs_poster_scan = true
                     }
@@ -839,6 +946,11 @@ priv fn handle_msg(
                 show_toast(mut s, if s.video_1080p { "SHARPNESS: 1080P" } else { "SHARPNESS: 720P" })
             }
         }
+        .SetMoviesView { view_id } => {
+            s.movies_view_id = view_id
+            s.movies_page = 0
+            if !s.demo_mode { fetch_movies_page(mut s, pool) }
+        }
         .SetMoviesSort { sort } => {
             s.movies_sort = sort
             s.movies_page = 0
@@ -858,6 +970,11 @@ priv fn handle_msg(
         .MoviesNextPage => {
             s.movies_page += 1
             if !s.demo_mode { fetch_movies_page(mut s, pool) }
+        }
+        .SetShowsView { view_id } => {
+            s.shows_view_id = view_id
+            s.shows_page = 0
+            if !s.demo_mode { fetch_shows_page(mut s, pool) }
         }
         .SetShowsSort { sort } => {
             s.shows_sort = sort
@@ -879,8 +996,37 @@ priv fn handle_msg(
             s.shows_page += 1
             if !s.demo_mode { fetch_shows_page(mut s, pool) }
         }
+        .SelectLibraryView { index } => {
+            if index < s.libraries.len() {
+                s.active_lib_ix = index
+                s.lib_page = 0
+                s.lib_items = []
+                if !s.demo_mode { fetch_library_page(mut s, pool) }
+            }
+        }
+        .SetLibSort { sort } => {
+            s.lib_sort = sort
+            s.lib_page = 0
+            if !s.demo_mode { fetch_library_page(mut s, pool) }
+        }
+        .SetLibFilter { filter } => {
+            s.lib_filter = filter
+            s.lib_page = 0
+            if !s.demo_mode { fetch_library_page(mut s, pool) }
+        }
+        .LibPrevPage => {
+            if s.lib_page > 0 {
+                s.lib_page -= 1
+                if !s.demo_mode { fetch_library_page(mut s, pool) }
+            }
+        }
+        .LibNextPage => {
+            s.lib_page += 1
+            if !s.demo_mode { fetch_library_page(mut s, pool) }
+        }
         .SetSearchQuery { value } => {
             s.search_query = value
+            s.search_heading = ""
             if s.search_query.trim().is_empty() {
                 s.search_items = []
                 s.search_dirty = false
@@ -891,10 +1037,23 @@ priv fn handle_msg(
         }
         .RunSearch => {
             s.search_dirty = false
+            s.search_heading = ""
             let q = s.search_query.trim()
             if !q.is_empty() && !s.demo_mode {
                 if s.session is .Some(sess) {
                     submit_req(mut s, pool, jellyfin.search_request(sess, q, 25), .SearchResults)
+                }
+            }
+        }
+        .OpenPerson { person_id, name } => {
+            s.screen = .Search
+            s.search_query = name.clone()
+            s.search_heading = "CREDITS // ${name}"
+            s.search_dirty = false
+            s.search_items = []
+            if !s.demo_mode && !person_id.is_empty() {
+                if s.session is .Some(sess) {
+                    submit_req(mut s, pool, jellyfin.person_items_request(sess, person_id, 25), .SearchResults)
                 }
             }
         }
@@ -1001,6 +1160,20 @@ priv fn handle_msg(
                 if !s.demo_mode {
                     if s.session is .Some(sess) {
                         submit_req(mut s, pool, jellyfin.set_played_request(sess, iid, next_played), .FireAndForget)
+                    }
+                }
+            }
+        }
+        .ToggleFavoriteCurrent => {
+            if s.detail_item is .Some(item) {
+                let next_fav = !item.is_favorite
+                let iid = item.id.clone()
+                let updated = item.clone_item()
+                updated.is_favorite = next_fav
+                s.detail_item = .Some(move updated)
+                if !s.demo_mode {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.set_favorite_request(sess, iid, next_fav), .FireAndForget)
                     }
                 }
             }
@@ -1288,7 +1461,6 @@ priv fn poll_background(
     pool: jellyfin.AsyncHttp,
     p: player.Player,
     mut sh: ui.Window,
-    mut video_buf: Vec<u8>,
 ) -> bool needs { jellyfin.CurlSys, player.MpvSys, ui.WindowHost, std.sys.Env, std.sys.Fs } {
     let changed = false
 
@@ -1302,9 +1474,6 @@ priv fn poll_background(
         s.needs_clear_video = false
         if ui.ExternalSlot.new(1u32) is .Some(slot) {
             sh.clear_external(slot)
-        }
-        if !video_buf.is_empty() {
-            video_buf = []
         }
         changed = true
     }
@@ -1390,24 +1559,15 @@ priv fn poll_background(
                 }
             }
 
-            // Lazily allocate/resize video staging buffer to match active sharpness (720p vs 1080p).
+            // Zero-copy upload of the latest rendered RGBA8 frame directly from bf_player.c into Vulkan slot 1.
             if s.screen == .Player {
-                let needed = if s.video_1080p { player.VIDEO_1080_BYTES } else { player.VIDEO_720_BYTES }
-                if video_buf.len() != needed {
-                    video_buf = Vec.filled<u8>(needed, 0u8)
-                }
-                let vw = 0u32
-                let vh = 0u32
-                if p.copy_frame(mut s.video_frame_seq, mut video_buf.items.slice_mut(0u64, needed), mut vw, mut vh) {
-                    let frame_bytes = vw.to_u64() * vh.to_u64() * 4u64
-                    if frame_bytes > 0 && frame_bytes <= video_buf.len() {
-                        if ui.ExternalSlot.new(1u32) is .Some(slot) {
-                            if sh.upload_external(slot, video_buf.items.slice_mut(0u64, frame_bytes), vw.to_u64(), vh.to_u64(), .Rgba8) {
-                                s.video_uploaded = true
-                                changed = true
-                            }
-                        }
+                let host = sh.host_handle()
+                if p.upload_frame(host, 1u64, mut s.video_frame_seq) {
+                    if ui.ExternalSlot.new(1u32) is .Some(slot) {
+                        let _ = sh.mark_external_ready(slot)
                     }
+                    s.video_uploaded = true
+                    changed = true
                 }
             }
 
@@ -1458,9 +1618,6 @@ priv fn poll_background(
                 if ui.ExternalSlot.new(1u32) is .Some(slot) {
                     sh.clear_external(slot)
                 }
-                if !video_buf.is_empty() {
-                    video_buf = []
-                }
                 if s.screen == .Player {
                     s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
                         .Home
@@ -1506,6 +1663,7 @@ pub fn main() -> u8 {
             if demo_detail && !d.resume_items.is_empty() {
                 d.screen = .Detail
                 d.detail_item = .Some(d.resume_items[0].clone_item())
+                d.detail_similar_items = [it.clone_item() for it in d.latest_movies]
                 d.now_playing = NowPlaying {
                     item_id: "m1"
                     title: "Blade Runner 2049"
@@ -1603,11 +1761,10 @@ pub fn main() -> u8 {
         register_fonts(mut sh)
         let scene = ui.Scene.new<Msg>(1280.0, 760.0)
         let ev_buf = Vec.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
-        let video_buf: Vec<u8> = []
         let text = ui.OutlineText {}
 
         loop {
-            if poll_background(mut state, pool, mpv_player, mut sh, mut video_buf) {
+            if poll_background(mut state, pool, mpv_player, mut sh) {
                 scene.invalidate()
             }
 
