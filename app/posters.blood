@@ -1,7 +1,7 @@
 namespace bloodfin
 
-/// Maximum concurrent GPU artwork textures (~11 MB total across 2:3 posters and 16:9 thumbs).
-pub const MAX_GPU_POSTERS: u64 = 56
+/// Maximum concurrent GPU artwork textures (~24 MB total across 2:3 posters and 16:9 thumbs).
+pub const MAX_GPU_POSTERS: u64 = 128
 pub const POSTER_TEX_W: u32 = 180
 pub const POSTER_TEX_H: u32 = 270
 pub const LANDSCAPE_TEX_W: u32 = 320
@@ -82,6 +82,10 @@ pub fn PosterCache.enqueue_bytes(
 pub fn PosterCache.mark_failed(mut cache: PosterCache, key: str) {
     let _ = cache.requested.remove(key)
     let _ = cache.failed.insert(key.clone())
+}
+
+pub fn PosterCache.clear_failed(mut cache: PosterCache) {
+    cache.failed = Set.new()
 }
 
 priv fn evict_oldest_if_full(mut cache: PosterCache, mut sh: ui.Window) needs { ui.WindowHost } {

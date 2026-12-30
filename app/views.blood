@@ -395,6 +395,15 @@ priv fn draw_landscape_card(
         pad: ui.Insets.all(10.0)
     })
     let st_img = v.style(ui.Style { radius: 2.0, clip_children: true })
+    let st_series_link = v.style(ui.Style {
+        color: .Some(c(COL_TEXT_SUB))
+        hover_color: .Some(c(COL_TEXT))
+        pressed_color: .Some(c(COL_CRIMSON))
+        hover_bg: .Some(c(COL_RAISED))
+        radius: 2.0
+        font: font_meta()
+        pad: ui.Insets.xy(4.0, 2.0)
+    })
 
     let img_w = card_w - 18.0
     let img_h = img_w * 9.0 / 16.0
@@ -455,7 +464,14 @@ priv fn draw_landscape_card(
                 if !ep_code.is_empty() {
                     draw_stamp(mut v, "code", ep_code)
                 }
-                v.text("sname", item.series_name, st_meta)
+                if !item.series_id.is_empty() {
+                    v.button_styled("sname", item.series_name, st_series_link, .OpenItem {
+                        item_id: item.series_id.clone()
+                        kind: .Series
+                    })
+                } else {
+                    v.text("sname", item.series_name, st_meta)
+                }
             }
         }
 
@@ -504,6 +520,15 @@ priv fn draw_poster_card(
         pad: ui.Insets.all(10.0)
     })
     let st_img = v.style(ui.Style { radius: 2.0, clip_children: true })
+    let st_series_link = v.style(ui.Style {
+        color: .Some(c(COL_TEXT_SUB))
+        hover_color: .Some(c(COL_TEXT))
+        pressed_color: .Some(c(COL_CRIMSON))
+        hover_bg: .Some(c(COL_RAISED))
+        radius: 2.0
+        font: font_meta()
+        pad: ui.Insets.xy(4.0, 2.0)
+    })
 
     let poster_w = card_w - 18.0
     let poster_h = poster_w * 1.5
@@ -564,7 +589,14 @@ priv fn draw_poster_card(
                 if !ep_code.is_empty() {
                     draw_stamp(mut v, "code", ep_code)
                 }
-                v.text("sname", item.series_name, st_meta)
+                if !item.series_id.is_empty() {
+                    v.button_styled("sname", item.series_name, st_series_link, .OpenItem {
+                        item_id: item.series_id.clone()
+                        kind: .Series
+                    })
+                } else {
+                    v.text("sname", item.series_name, st_meta)
+                }
             }
         }
 

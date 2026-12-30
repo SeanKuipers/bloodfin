@@ -361,10 +361,10 @@ priv fn scan_visible_posters(mut s: AppState, pool: jellyfin.AsyncHttp) needs { 
             let n = [it.clone_item() for it in s.next_up_items]
             let m = [it.clone_item() for it in s.latest_movies]
             let sh = [it.clone_item() for it in s.latest_shows]
-            queue_images_for(mut s, pool, r.view_of(), .Landscape, 8)
-            queue_images_for(mut s, pool, n.view_of(), .Landscape, 8)
-            queue_images_for(mut s, pool, m.view_of(), .Portrait, 10)
-            queue_images_for(mut s, pool, sh.view_of(), .Portrait, 10)
+            queue_images_for(mut s, pool, r.view_of(), .Landscape, r.len())
+            queue_images_for(mut s, pool, n.view_of(), .Landscape, n.len())
+            queue_images_for(mut s, pool, m.view_of(), .Portrait, m.len())
+            queue_images_for(mut s, pool, sh.view_of(), .Portrait, sh.len())
         }
         .Movies => {
             let m = [it.clone_item() for it in s.movies_items]
@@ -389,15 +389,15 @@ priv fn scan_visible_posters(mut s: AppState, pool: jellyfin.AsyncHttp) needs { 
             }
             if !s.detail_episodes.is_empty() {
                 let eps = [it.clone_item() for it in s.detail_episodes]
-                queue_images_for(mut s, pool, eps.view_of(), .Landscape, 30)
+                queue_images_for(mut s, pool, eps.view_of(), .Landscape, eps.len())
             }
             if !s.detail_collection_items.is_empty() {
                 let cits = [it.clone_item() for it in s.detail_collection_items]
-                queue_images_for(mut s, pool, cits.view_of(), .Portrait, 30)
+                queue_images_for(mut s, pool, cits.view_of(), .Portrait, cits.len())
             }
             if !s.detail_similar_items.is_empty() {
                 let sims = [it.clone_item() for it in s.detail_similar_items]
-                queue_images_for(mut s, pool, sims.view_of(), .Portrait, 8)
+                queue_images_for(mut s, pool, sims.view_of(), .Portrait, sims.len())
             }
         }
         .Connect | .Player => ()
@@ -1042,6 +1042,8 @@ priv fn handle_msg(
             }
         }
         .RefreshHome => {
+            s.posters.clear_failed()
+            s.needs_poster_scan = true
             if !s.demo_mode {
                 fetch_home(mut s, pool)
             }
