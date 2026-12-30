@@ -115,6 +115,12 @@ pub struct NowPlaying {
     pub up_next_dismissed: bool = false
     pub last_report_ns: u64 = 0
     pub was_paused: bool = false
+    pub is_transcoding: bool = false
+    pub container: str = ""
+    pub video_codec: str = ""
+    pub source_bitrate: u64 = 0
+    pub source_video_w: u64 = 0
+    pub source_video_h: u64 = 0
 }
 
 pub fn NowPlaying.active_intro_end_sec(np: NowPlaying) -> Option<f64> {
@@ -315,6 +321,7 @@ pub enum Msg {
     PlayerSubDelayReset
     PlayerToggleMute
     PlayerVolumeRel { delta: f64 }
+    PlayerToggleStats
     PlayerPlayNextEpisode
     PlayerDismissUpNext
     PlayerStop
@@ -416,6 +423,7 @@ pub struct AppState {
     pub needs_clear_video: bool = false
     pub hud_visible: bool = true
     pub is_fullscreen: bool = false
+    pub show_stats_overlay: bool = false
     pub hud_last_active_ns: u64 = 0
     pub hud_needs_wake: bool = false
     pub player_popover: PlayerPopover = .None

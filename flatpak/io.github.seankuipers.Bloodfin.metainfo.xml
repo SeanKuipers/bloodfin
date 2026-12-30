@@ -67,6 +67,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.3" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Back navigation (Mouse Back, Esc, Library button) now stops playback cleanly when exiting the player</li>
+          <li>Deduplicate Next Up // TV against Continue Watching (pass EnableResumable=false and filter in-progress items)</li>
+          <li>Add playback info and buffering overlay toggled with the I key or INFO button (Direct Play/Transcode, cache, codec, resolution, FPS, bitrate, decoder, tracks)</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-30">
       <description>
         <ul>

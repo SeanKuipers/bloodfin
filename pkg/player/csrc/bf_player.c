@@ -54,6 +54,7 @@ typedef struct {
     bool active;
     bool paused;
     bool muted;
+    bool buffering;
     bool eof_reached;
     bool hwdec_active;
     double position_sec;
@@ -62,6 +63,12 @@ typedef struct {
     double speed;
     double sub_delay;
     double video_aspect;
+    double cache_sec;
+    double fps;
+    int64_t video_w;
+    int64_t video_h;
+    double video_bitrate;
+    double audio_bitrate;
     int64_t aid;
     int64_t sid;
     bool file_loaded;
@@ -75,7 +82,8 @@ typedef struct {
     uint8_t eof_reached;
     uint8_t hwdec_active;
     uint8_t muted;
-    uint8_t _pad[3];
+    uint8_t buffering;
+    uint8_t _pad[2];
     double position_sec;
     double duration_sec;
     float volume;
@@ -85,6 +93,12 @@ typedef struct {
     int32_t sid;
     float video_aspect;
     uint64_t frame_seq;
+    float cache_sec;
+    float fps;
+    uint32_t video_w;
+    uint32_t video_h;
+    uint32_t video_bitrate;
+    uint32_t audio_bitrate;
 } BfPlayerSnapshot;
 
 static void sanitize_dims(uint32_t req_w, uint32_t req_h, uint32_t *out_w, uint32_t *out_h) {
@@ -240,12 +254,19 @@ static void stop_mpv(BfPlayer *p) {
     p->active = false;
     p->paused = false;
     p->muted = false;
+    p->buffering = false;
     p->hwdec_active = false;
     p->frame_pending = false;
     p->stop_requested = false;
     p->speed = 1.0;
     p->sub_delay = 0.0;
     p->video_aspect = 0.0;
+    p->cache_sec = 0.0;
+    p->fps = 0.0;
+    p->video_w = 0;
+    p->video_h = 0;
+    p->video_bitrate = 0.0;
+    p->audio_bitrate = 0.0;
     p->file_loaded = false;
     p->pending_sid = -1;
     free(p->pending_ext_sub);
@@ -324,9 +345,16 @@ int32_t bf_player_play(
     p->eof_reached = false;
     p->paused = false;
     p->muted = false;
+    p->buffering = false;
     p->speed = 1.0;
     p->sub_delay = 0.0;
     p->video_aspect = 0.0;
+    p->cache_sec = 0.0;
+    p->fps = 0.0;
+    p->video_w = 0;
+    p->video_h = 0;
+    p->video_bitrate = 0.0;
+    p->audio_bitrate = 0.0;
     p->aid = aid;
     p->sid = sid;
     p->file_loaded = false;
@@ -444,6 +472,13 @@ int32_t bf_player_play(
     mpv_observe_property(m, 9, "speed", MPV_FORMAT_DOUBLE);
     mpv_observe_property(m, 10, "sub-delay", MPV_FORMAT_DOUBLE);
     mpv_observe_property(m, 11, "video-params/aspect", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m, 12, "paused-for-cache", MPV_FORMAT_FLAG);
+    mpv_observe_property(m, 13, "demuxer-cache-duration", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m, 14, "estimated-vf-fps", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m, 15, "video-params/w", MPV_FORMAT_INT64);
+    mpv_observe_property(m, 16, "video-params/h", MPV_FORMAT_INT64);
+    mpv_observe_property(m, 17, "video-bitrate", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m, 18, "audio-bitrate", MPV_FORMAT_DOUBLE);
 
     char *url_s = dup_str(url, url_len);
     const char *cmd[] = { "loadfile", url_s, "replace", NULL };
@@ -597,6 +632,27 @@ void bf_player_poll(uint64_t handle, BfPlayerSnapshot *out) {
                             }
                         }
                         break;
+                    case 12:
+                        if (prop->format == MPV_FORMAT_FLAG) p->buffering = (*(int *)prop->data) != 0;
+                        break;
+                    case 13:
+                        if (prop->format == MPV_FORMAT_DOUBLE) p->cache_sec = *(double *)prop->data;
+                        break;
+                    case 14:
+                        if (prop->format == MPV_FORMAT_DOUBLE) p->fps = *(double *)prop->data;
+                        break;
+                    case 15:
+                        if (prop->format == MPV_FORMAT_INT64) p->video_w = *(int64_t *)prop->data;
+                        break;
+                    case 16:
+                        if (prop->format == MPV_FORMAT_INT64) p->video_h = *(int64_t *)prop->data;
+                        break;
+                    case 17:
+                        if (prop->format == MPV_FORMAT_DOUBLE) p->video_bitrate = *(double *)prop->data;
+                        break;
+                    case 18:
+                        if (prop->format == MPV_FORMAT_DOUBLE) p->audio_bitrate = *(double *)prop->data;
+                        break;
                     default:
                         break;
                 }
@@ -614,6 +670,7 @@ void bf_player_poll(uint64_t handle, BfPlayerSnapshot *out) {
     out->eof_reached = p->eof_reached ? 1 : 0;
     out->hwdec_active = p->hwdec_active ? 1 : 0;
     out->muted = p->muted ? 1 : 0;
+    out->buffering = p->buffering ? 1 : 0;
     out->position_sec = p->position_sec;
     out->duration_sec = p->duration_sec;
     out->volume = (float)p->volume;
@@ -623,6 +680,12 @@ void bf_player_poll(uint64_t handle, BfPlayerSnapshot *out) {
     out->sid = (int32_t)p->sid;
     out->video_aspect = (float)aspect;
     out->frame_seq = seq;
+    out->cache_sec = (float)(p->cache_sec > 0.0 ? p->cache_sec : 0.0);
+    out->fps = (float)(p->fps > 0.0 ? p->fps : 0.0);
+    out->video_w = p->video_w > 0 ? (uint32_t)p->video_w : 0u;
+    out->video_h = p->video_h > 0 ? (uint32_t)p->video_h : 0u;
+    out->video_bitrate = p->video_bitrate > 0.0 ? (uint32_t)p->video_bitrate : 0u;
+    out->audio_bitrate = p->audio_bitrate > 0.0 ? (uint32_t)p->audio_bitrate : 0u;
 }
 
 int32_t bf_player_upload_frame(

@@ -490,6 +490,17 @@ priv fn launch_playback(
     s.scrub_dragging = false
     s.toast_text = ""
     s.toast_until_ns = 0
+    let video_codec = ""
+    let source_video_w = 0u64
+    let source_video_h = 0u64
+    for st in source.streams {
+        if st.kind == .Video && video_codec.is_empty() {
+            video_codec = st.codec.clone()
+            source_video_w = st.width
+            source_video_h = st.height
+        }
+    }
+
     s.now_playing = NowPlaying {
         item_id: item_id.clone()
         title: title.clone()
@@ -507,6 +518,12 @@ priv fn launch_playback(
         up_next_dismissed: false
         last_report_ns: std.perf.now_ns()
         was_paused: false
+        is_transcoding
+        container: source.container.clone()
+        video_codec
+        source_bitrate: source.bitrate
+        source_video_w
+        source_video_h
     }
 
     let start_ticks = jellyfin.seconds_to_ticks(start_sec)
@@ -516,6 +533,47 @@ priv fn launch_playback(
         submit_req(mut s, pool, jellyfin.episodes_request(sess, series_id, season_id), .UpNextEpisodes {
             current_item_id: item_id.clone()
         })
+    }
+}
+
+priv fn stop_playback_and_return(
+    mut s: AppState,
+    pool: jellyfin.AsyncHttp,
+    p: player.Player,
+) needs { jellyfin.CurlSys, player.MpvSys } {
+    if s.now_playing.snapshot.is_active() {
+        if !s.demo_mode {
+            if s.session is .Some(sess) {
+                let ticks = jellyfin.seconds_to_ticks(s.now_playing.snapshot.position_sec)
+                submit_req(mut s, pool, jellyfin.playback_stopped_request(
+                    sess,
+                    s.now_playing.item_id,
+                    s.now_playing.media_source_id,
+                    ticks,
+                ), .FireAndForget)
+            }
+        }
+    }
+    p.stop()
+    s.now_playing = NowPlaying {}
+    s.video_uploaded = false
+    s.needs_clear_video = true
+    s.player_popover = .None
+    s.show_stats_overlay = false
+    s.scrub_hover_ratio = .None
+    s.scrub_dragging = false
+    s.toast_text = ""
+    s.toast_until_ns = 0
+    if s.screen == .Player {
+        s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
+            .Home
+        } else {
+            s.player_return_screen
+        }
+        s.needs_poster_scan = true
+    }
+    if !s.demo_mode {
+        fetch_home(mut s, pool)
     }
 }
 
@@ -953,15 +1011,7 @@ priv fn handle_msg(
                 if s.player_popover != .None {
                     s.player_popover = .None
                 } else {
-                    s.scrub_hover_ratio = .None
-                    s.scrub_dragging = false
-                    s.forward_screen = .Some(.Player)
-                    s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
-                        .Home
-                    } else {
-                        s.player_return_screen
-                    }
-                    s.needs_poster_scan = true
+                    stop_playback_and_return(mut s, pool, p)
                 }
             } else if s.screen != .Connect && s.screen != s.prev_screen {
                 s.forward_screen = .Some(s.screen)
@@ -1372,28 +1422,13 @@ priv fn handle_msg(
             }
         }
         .ExitPlayer => {
-            s.player_popover = .None
-            s.scrub_hover_ratio = .None
-            s.scrub_dragging = false
-            s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
-                .Home
-            } else {
-                s.player_return_screen
-            }
-            s.needs_poster_scan = true
+            stop_playback_and_return(mut s, pool, p)
         }
         .PlayerEscape => {
             if s.player_popover != .None {
                 s.player_popover = .None
             } else {
-                s.scrub_hover_ratio = .None
-                s.scrub_dragging = false
-                s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
-                    .Home
-                } else {
-                    s.player_return_screen
-                }
-                s.needs_poster_scan = true
+                stop_playback_and_return(mut s, pool, p)
             }
         }
         .PlayerHudWake => {
@@ -1602,6 +1637,9 @@ priv fn handle_msg(
             p.adjust_volume(delta)
             show_toast(mut s, "VOLUME: ${clamped.to_u64()}%")
         }
+        .PlayerToggleStats => {
+            s.show_stats_overlay = !s.show_stats_overlay
+        }
         .PlayerPlayNextEpisode => {
             if s.now_playing.next_episode is .Some(next_ep) {
                 let target = next_ep.clone_item()
@@ -1613,38 +1651,7 @@ priv fn handle_msg(
             show_toast(mut s, "AUTO-PLAY CANCELLED")
         }
         .PlayerStop => {
-            if s.now_playing.snapshot.is_active() {
-                if !s.demo_mode {
-                    if s.session is .Some(sess) {
-                        let ticks = jellyfin.seconds_to_ticks(s.now_playing.snapshot.position_sec)
-                        submit_req(mut s, pool, jellyfin.playback_stopped_request(
-                            sess,
-                            s.now_playing.item_id,
-                            s.now_playing.media_source_id,
-                            ticks,
-                        ), .FireAndForget)
-                    }
-                }
-            }
-            p.stop()
-            s.now_playing = NowPlaying {}
-            s.video_uploaded = false
-            s.needs_clear_video = true
-            s.player_popover = .None
-            s.scrub_hover_ratio = .None
-            s.scrub_dragging = false
-            s.toast_text = ""
-            s.toast_until_ns = 0
-            if s.screen == .Player {
-                s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
-                    .Home
-                } else {
-                    s.player_return_screen
-                }
-            }
-            if !s.demo_mode {
-                fetch_home(mut s, pool)
-            }
+            stop_playback_and_return(mut s, pool, p)
         }
         .Quit => cmds.quit()
     }

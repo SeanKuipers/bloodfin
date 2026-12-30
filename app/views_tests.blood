@@ -69,6 +69,9 @@ priv fn harness_on(mut h: TestHarness, move msg: Msg, move cmds: ui.Cmds<Msg>) -
         .GoBack => {
             h.went_back += 1
         }
+        .PlayerToggleStats => {
+            h.app.show_stats_overlay = !h.app.show_stats_overlay
+        }
         .OpenContextMenu { item, source, x, y } => {
             h.opened_ctx += 1
             h.app.context_menu = .Some(ContextMenuState { item, source, x, y })
@@ -238,4 +241,39 @@ test "connect password field masks rendered text by default and reveals when tog
     let _ = w2.step_with(h2, mut sh, ui.OutlineText {}, harness_draw)
     let shown_bytes = std.text.from_utf8_lossy(w2.slab.v.decl.bytes.view_of())
     assert shown_bytes.contains("SuperSecret99")
+}
+
+test "pressing i toggles playback stats overlay and Next Up deduplicates Continue Watching" {
+    let h = new_player_harness(false)
+    h.app.now_playing.container = "MKV"
+    h.app.now_playing.video_codec = "H264"
+    h.app.now_playing.source_bitrate = 8_500_000u64
+    h.app.now_playing.source_video_w = 1920u64
+    h.app.now_playing.source_video_h = 1080u64
+    h.app.now_playing.snapshot.cache_sec = 9.5f32
+    h.app.now_playing.snapshot.fps = 24.0f32
+
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert !h.app.show_stats_overlay
+
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'i' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.app.show_stats_overlay
+    let stats_bytes = std.text.from_utf8_lossy(w.slab.v.decl.bytes.view_of())
+    assert stats_bytes.contains("PLAYBACK INFO")
+    assert stats_bytes.contains("DIRECT PLAY (MKV)")
+    assert stats_bytes.contains("H264 · 1920x1080 @ 24.0 fps")
+    assert stats_bytes.contains("8.5 Mbps")
+
+    // Verify Next Up skips any episode already present in Continue Watching.
+    let home_app = AppState.new_demo()
+    let dup = home_app.resume_items[0].clone_item()
+    home_app.next_up_items = [dup]
+    let h2 = TestHarness { app: home_app }
+    let w2 = ui.Scene.open<Msg>(256u64, 1280.0, 760.0)
+    let _ = w2.step_with(h2, mut sh, ui.OutlineText {}, harness_draw)
+    let home_bytes = std.text.from_utf8_lossy(w2.slab.v.decl.bytes.view_of())
+    assert !home_bytes.contains("NEXT UP // TV")
 }

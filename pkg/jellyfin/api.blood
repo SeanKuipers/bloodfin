@@ -183,7 +183,7 @@ pub fn resume_request(s: Session, limit: u64) -> RequestSpec {
 pub fn next_up_request(s: Session, limit: u64) -> RequestSpec {
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Shows/NextUp?UserId=${s.user_id}&Limit=${limit}&Fields=Overview,MediaSources,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Backdrop,Thumb"
+        url: "${s.server_url}/Shows/NextUp?UserId=${s.user_id}&Limit=${limit}&EnableResumable=false&Fields=Overview,MediaSources,UserData,PrimaryImageAspectRatio&EnableImageTypes=Primary,Backdrop,Thumb"
         auth_header: session_auth_header(s)
     }
 }

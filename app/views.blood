@@ -610,6 +610,18 @@ priv fn draw_poster_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jell
     }
 }
 
+priv fn is_in_resume_items(s: AppState, item_id: str) -> bool {
+    if item_id.is_empty() {
+        return false
+    }
+    for r in s.resume_items {
+        if r.id == item_id {
+            return true
+        }
+    }
+    false
+}
+
 priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
     let st_muted = v.style(style_text_muted())
     let st_err = v.style(style_text_error())
@@ -621,7 +633,9 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
     let visible_next_up: Vec<jellyfin.MediaItem> = []
     let hidden_next_count = 0u64
     for it in s.next_up_items {
-        if is_series_hidden_next_up(s, it.series_id) {
+        if is_in_resume_items(s, it.id) || it.playback_position_ticks > 0 {
+            continue
+        } else if is_series_hidden_next_up(s, it.series_id) {
             hidden_next_count += 1
         } else {
             visible_next_up.push(it.clone_item())
@@ -1343,6 +1357,143 @@ priv fn draw_up_next_card(ep: jellyfin.MediaItem, countdown_sec: u64, mut v: ui.
     }
 }
 
+priv fn format_bitrate_bps(bps: u64) -> str {
+    if bps == 0u64 {
+        return "—"
+    }
+    if bps >= 1_000_000u64 {
+        let tenths = (bps + 50_000u64) / 100_000u64
+        let whole = tenths / 10u64
+        let frac = tenths % 10u64
+        "${whole}.${frac} Mbps"
+    } else {
+        let kbps = (bps + 500u64) / 1000u64
+        "${kbps} kbps"
+    }
+}
+
+priv fn format_tenths(val: f64) -> str {
+    if val <= 0.0 {
+        return "0.0"
+    }
+    let tenths = (val * 10.0 + 0.5).to_u64()
+    let whole = tenths / 10u64
+    let frac = tenths % 10u64
+    "${whole}.${frac}"
+}
+
+priv fn draw_player_stats_overlay(s: AppState, mut v: ui.View<Msg>) {
+    let np = s.now_playing
+    let snap = np.snapshot
+    let st_box = v.style(ui.Style {
+        bg: .Some(ca(COL_SUNKEN, 0.90))
+        border: .Some(c(COL_BORDER_STRONG))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.xy(14.0, 12.0)
+    })
+    let st_hdr = v.style(ui.Style { color: .Some(c(COL_TEXT)), font: font_section() })
+    let st_lbl = v.style(style_text_muted())
+    let st_val = v.style(ui.Style { color: .Some(c(COL_TEXT)), font: font_meta() })
+    let st_warn = v.style(ui.Style { color: .Some(c(COL_CRIMSON)), font: font_meta() })
+
+    let method_str = if np.is_transcoding {
+        if np.container.is_empty() { "TRANSCODE (HLS)" } else { "TRANSCODE (${np.container})" }
+    } else if np.container.is_empty() {
+        "DIRECT PLAY"
+    } else {
+        "DIRECT PLAY (${np.container})"
+    }
+
+    let vw = if snap.video_w > 0u32 { snap.video_w.to_u64() } else { np.source_video_w }
+    let vh = if snap.video_h > 0u32 { snap.video_h.to_u64() } else { np.source_video_h }
+    let codec_s = if np.video_codec.is_empty() { "VIDEO" } else { np.video_codec.clone() }
+    let res_s = if vw > 0u64 && vh > 0u64 { "${vw}x${vh}" } else { "—" }
+    let fps_s = if snap.fps > 0.5f32 { " @ ${format_tenths(snap.fps.to_f64())} fps" } else { "" }
+    let video_str = "${codec_s} · ${res_s}${fps_s}"
+
+    let live_bps = snap.video_bitrate.to_u64() + snap.audio_bitrate.to_u64()
+    let bitrate_str = if live_bps > 0u64 {
+        let tot = format_bitrate_bps(live_bps)
+        if np.source_bitrate > 0u64 {
+            "${tot} (avg ${format_bitrate_bps(np.source_bitrate)})"
+        } else {
+            tot
+        }
+    } else {
+        format_bitrate_bps(np.source_bitrate)
+    }
+
+    let cache_s = format_tenths(snap.cache_sec.to_f64())
+    let buf_str = if snap.is_buffering() || !s.video_uploaded {
+        "BUFFERING (${cache_s}s cached)"
+    } else {
+        "READY · ${cache_s}s cached"
+    }
+
+    let dec_str = if snap.is_hwdec() {
+        if s.video_1080p { "HWDEC · 1080P TARGET" } else { "HWDEC · 720P TARGET" }
+    } else if s.video_1080p {
+        "SOFTWARE · 1080P TARGET"
+    } else {
+        "SOFTWARE · 720P TARGET"
+    }
+
+    let aud_str = "—"
+    for tr in np.audio_tracks {
+        if (np.active_audio_stream >= 0 && tr.stream_index == np.active_audio_stream)
+            || (np.active_audio_stream < 0 && snap.aid > 0 && tr.mpv_id == snap.aid.to_i64()) {
+            aud_str = tr.label.clone()
+        }
+    }
+
+    let sub_str = "OFF"
+    if np.active_sub_stream != 0 {
+        for tr in np.sub_tracks {
+            if (np.active_sub_stream > 0 && tr.stream_index == np.active_sub_stream)
+                || (np.active_sub_stream < 0 && snap.sid > 0 && !tr.is_external && tr.mpv_id == snap.sid.to_i64()) {
+                let kind_tag = if tr.is_external { "EXT" } else { "EMB" }
+                sub_str = "${tr.label} (${kind_tag})"
+            }
+        }
+    }
+
+    v.col("p_stats", ui.Box { w: .Fixed { pt: 380.0 }, h: .Hug, gap: 5.0, style: st_box }) { mut v =>
+        v.row("st_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("sh", "PLAYBACK INFO", st_hdr)
+            v.text("sk", "[I] CLOSE", st_lbl)
+        }
+        v.row("st_m", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.text("l", "PLAYBACK", st_lbl)
+            v.text("v", method_str, st_val)
+        }
+        v.row("st_b", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.text("l", "BUFFER", st_lbl)
+            v.text("v", buf_str, if snap.is_buffering() || !s.video_uploaded { st_warn } else { st_val })
+        }
+        v.row("st_v", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.text("l", "VIDEO", st_lbl)
+            v.text("v", video_str, st_val)
+        }
+        v.row("st_br", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.text("l", "BITRATE", st_lbl)
+            v.text("v", bitrate_str, st_val)
+        }
+        v.row("st_d", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.text("l", "DECODER", st_lbl)
+            v.text("v", dec_str, st_val)
+        }
+        v.row("st_a", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.text("l", "AUDIO", st_lbl)
+            v.text("v", aud_str, st_val)
+        }
+        v.row("st_s", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.text("l", "SUBS", st_lbl)
+            v.text("v", sub_str, st_val)
+        }
+    }
+}
+
 priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let np = s.now_playing
     let vp = v.vp()
@@ -1371,6 +1522,7 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let st_crimson = v.style(style_btn_crimson())
     let st_ghost = v.style(style_btn_ghost())
     let st_qual = v.style(style_btn_pill(s.video_1080p))
+    let st_info = v.style(style_btn_pill(s.show_stats_overlay))
     let st_aud_btn = v.style(style_btn_pill(s.player_popover == .Audio))
     let st_sub_btn = v.style(style_btn_pill(s.player_popover == .Subtitles))
     let st_track = v.style(style_progress_track())
@@ -1426,6 +1578,8 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
         v.key(.Down, ui.Mods {}, .PlayerVolumeRel { delta: -5.0 })
         v.key(.Char { ch: 'f' }, ui.Mods {}, .PlayerFullscreen)
         v.key(.Char { ch: 'm' }, ui.Mods {}, .PlayerToggleMute)
+        v.key(.Char { ch: 'i' }, ui.Mods {}, .PlayerToggleStats)
+        v.key(.Char { ch: 'I' }, ui.Mods {}, .PlayerToggleStats)
         v.key(.Escape, ui.Mods {}, .PlayerEscape)
 
         // Layer 1: Full-viewport video canvas (on_input_masked attaches AFTER closing `}`).
@@ -1461,13 +1615,20 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                 v.row("p_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0, style: st_top }) { mut v =>
                     v.row("p_left", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
                         v.button_styled("p_back", "<- LIBRARY", st_ghost, .ExitPlayer)
-                        draw_stamp(mut v, "p_st", if np.snapshot.is_paused() { "PAUSED" } else { "PLAYING" })
+                        draw_stamp(mut v, "p_st", if np.snapshot.is_buffering() {
+                            "BUFFERING"
+                        } else if np.snapshot.is_paused() {
+                            "PAUSED"
+                        } else {
+                            "PLAYING"
+                        })
                         if np.snapshot.is_hwdec() {
                             draw_badge(mut v, "p_hw", "HWDEC // V4L2")
                         }
                         v.text("p_title", np.title, st_title)
                     }
                     v.row("p_right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        v.button_styled("p_info", "INFO", st_info, .PlayerToggleStats)
                         v.button_styled("p_qual", if s.video_1080p { "1080P" } else { "720P" }, st_qual, .ToggleVideoQuality)
                         if np.next_episode is .Some(_) {
                             v.button_styled("p_next_ep", "NEXT EP ->", st_crimson, .PlayerPlayNextEpisode)
@@ -1479,12 +1640,20 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
 
                 // Center canvas zone: masked to Down only (attached AFTER closing `}`) so Move/Wheel reach player_root.
                 v.col("p_mid_click", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.all(16.0) }) { mut v =>
-                    v.row("p_toast_row", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                    v.row("p_toast_row", ui.Box { w: .Fill, h: .Hug, align: .Start, justify: .SpaceBetween }) { mut v =>
+                        if s.show_stats_overlay {
+                            draw_player_stats_overlay(s, mut v)
+                        } else {
+                            v.rect("p_st_sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } })
+                        }
                         if has_toast {
                             v.row("p_toast", ui.Box { w: .Hug, h: .Hug, style: st_toast }) { mut v =>
                                 v.text("tt", s.toast_text, st_title)
                             }
+                        } else {
+                            v.rect("p_tt_sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } })
                         }
+                        v.rect("p_rt_sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } })
                     }
 
                     v.row("p_overlay_row", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .End }) { mut v =>
@@ -1570,15 +1739,23 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
             }
-        } else if has_toast || np.active_intro_end_sec().is_some() || up_next_cd.is_some() {
+        } else if s.show_stats_overlay || has_toast || np.active_intro_end_sec().is_some() || up_next_cd.is_some() {
             // Subtle floating overlays even while HUD is hidden (clicks on empty space still pause & wake HUD).
             v.col("p_hid_overlay", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.all(24.0) }) { mut v =>
-                v.row("p_hid_top", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                v.row("p_hid_top", ui.Box { w: .Fill, h: .Hug, align: .Start, justify: .SpaceBetween }) { mut v =>
+                    if s.show_stats_overlay {
+                        draw_player_stats_overlay(s, mut v)
+                    } else {
+                        v.rect("p_hst_sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } })
+                    }
                     if has_toast {
                         v.row("p_toast_h", ui.Box { w: .Hug, h: .Hug, style: st_toast }) { mut v =>
                             v.text("tth", s.toast_text, st_title)
                         }
+                    } else {
+                        v.rect("p_htt_sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } })
                     }
+                    v.rect("p_hrt_sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 1.0 } })
                 }
                 v.row("p_hid_bot", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .End }) { mut v =>
                     if np.active_intro_end_sec() is .Some(end_sec) {

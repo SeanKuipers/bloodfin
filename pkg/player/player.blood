@@ -16,9 +16,9 @@ pub struct Snapshot {
     pub eof_reached: u8 = 0
     pub hwdec_active: u8 = 0
     pub muted: u8 = 0
+    pub buffering: u8 = 0
     priv _pad0: u8 = 0
     priv _pad1: u8 = 0
-    priv _pad2: u8 = 0
     pub position_sec: f64 = 0.0
     pub duration_sec: f64 = 0.0
     pub volume: f32 = 100.0
@@ -28,6 +28,12 @@ pub struct Snapshot {
     pub sid: i32 = -1
     pub video_aspect: f32 = 0.0
     pub frame_seq: u64 = 0
+    pub cache_sec: f32 = 0.0
+    pub fps: f32 = 0.0
+    pub video_w: u32 = 0
+    pub video_h: u32 = 0
+    pub video_bitrate: u32 = 0
+    pub audio_bitrate: u32 = 0
 }
 
 pub fn Snapshot.idle() -> Snapshot { Snapshot {} }
@@ -44,6 +50,7 @@ pub fn Snapshot.is_paused(s: Snapshot) -> bool { s.paused != 0u8 }
 pub fn Snapshot.is_eof(s: Snapshot) -> bool { s.eof_reached != 0u8 }
 pub fn Snapshot.is_hwdec(s: Snapshot) -> bool { s.hwdec_active != 0u8 }
 pub fn Snapshot.is_muted(s: Snapshot) -> bool { s.muted != 0u8 }
+pub fn Snapshot.is_buffering(s: Snapshot) -> bool { s.buffering != 0u8 }
 
 extern service MpvSys {
     fn create() -> u64 = "bf_player_create"
