@@ -179,12 +179,19 @@ static void *render_thread_main(void *arg) {
                 size_t stride = (size_t)fw * 4u;
                 mpv_render_param rparams[] = {
                     { MPV_RENDER_PARAM_SW_SIZE, size },
-                    { MPV_RENDER_PARAM_SW_FORMAT, (void *)"rgba" },
+                    // Use "rgb0" instead of "rgba" so libmpv composites subtitles directly
+                    // without requiring zimg premul/unpremul passes (which fail when mpv is
+                    // built without zimg), then restore opaque alpha for Vulkan sampling.
+                    { MPV_RENDER_PARAM_SW_FORMAT, (void *)"rgb0" },
                     { MPV_RENDER_PARAM_SW_STRIDE, &stride },
                     { MPV_RENDER_PARAM_SW_POINTER, dst },
                     { MPV_RENDER_PARAM_INVALID, NULL }
                 };
                 if (mpv_render_context_render(rctx, rparams) == 0) {
+                    size_t pixel_count = (size_t)fw * (size_t)fh;
+                    for (size_t i = 0; i < pixel_count; i++) {
+                        dst[i * 4u + 3u] = 0xFFu;
+                    }
                     pthread_mutex_lock(&p->mu);
                     if (!p->stop_requested && p->buf[back_idx] == dst) {
                         p->front_idx = back_idx;

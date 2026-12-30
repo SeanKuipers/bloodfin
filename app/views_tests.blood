@@ -63,6 +63,9 @@ priv fn harness_on(mut h: TestHarness, move msg: Msg, move cmds: ui.Cmds<Msg>) -
             h.app.now_playing.active_sub_stream = stream_index
             h.app.player_popover = .None
         }
+        .PlayerClosePopover => {
+            h.app.player_popover = .None
+        }
         .GoBack => {
             h.went_back += 1
         }
