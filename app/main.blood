@@ -1483,8 +1483,9 @@ priv fn handle_msg(
             p.toggle_pause()
         }
         .PlayerSeekRel { delta_sec } => {
-            s.hud_visible = true
-            s.hud_last_active_ns = std.perf.now_ns()
+            if s.hud_visible {
+                s.hud_last_active_ns = std.perf.now_ns()
+            }
             p.seek_rel(delta_sec)
             let sign = if delta_sec >= 0.0 { "+" } else { "-" }
             let secs = if delta_sec >= 0.0 { delta_sec.to_u64() } else { (-delta_sec).to_u64() }
@@ -1591,8 +1592,9 @@ priv fn handle_msg(
             }
         }
         .PlayerCycleSpeed => {
-            s.hud_visible = true
-            s.hud_last_active_ns = std.perf.now_ns()
+            if s.hud_visible {
+                s.hud_last_active_ns = std.perf.now_ns()
+            }
             let cur = s.now_playing.snapshot.speed.to_f64()
             let next = if cur < 1.15 {
                 1.25
@@ -1623,15 +1625,17 @@ priv fn handle_msg(
             show_toast(mut s, "SUB SYNC: 0.00s")
         }
         .PlayerToggleMute => {
-            s.hud_visible = true
-            s.hud_last_active_ns = std.perf.now_ns()
+            if s.hud_visible {
+                s.hud_last_active_ns = std.perf.now_ns()
+            }
             let next_muted = !s.now_playing.snapshot.is_muted()
             p.toggle_mute()
             show_toast(mut s, if next_muted { "MUTED" } else { "UNMUTED" })
         }
         .PlayerVolumeRel { delta } => {
-            s.hud_visible = true
-            s.hud_last_active_ns = std.perf.now_ns()
+            if s.hud_visible {
+                s.hud_last_active_ns = std.perf.now_ns()
+            }
             let next_v = s.now_playing.snapshot.volume.to_f64() + delta
             let clamped = if next_v < 0.0 { 0.0 } else if next_v > 130.0 { 130.0 } else { next_v }
             p.adjust_volume(delta)

@@ -67,6 +67,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.7" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Seeking (h/j/k/l, arrows), volume, mute, and speed shortcuts now show only the compact floating pill indicator instead of waking the full player HUD</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.6" date="2026-12-30">
       <description>
         <ul>
