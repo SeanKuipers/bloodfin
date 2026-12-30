@@ -1586,16 +1586,32 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let root_mask = ui.InputMask.of(.Move).with(.Leave).with(.Wheel)
 
     v.stack("player_root", ui.Box { w: .Fill, h: .Fill, style: st_cinema }) { mut v =>
-        // Keyboard shortcuts while inside the in-app player.
+        // Keyboard shortcuts while inside the in-app player (arrows + Vim/home-row keys).
         v.key(.Space, ui.Mods {}, .PlayerTogglePause)
+        v.key(.Char { ch: 'p' }, ui.Mods {}, .PlayerTogglePause)
         v.key(.Left, ui.Mods {}, .PlayerSeekRel { delta_sec: -10.0 })
         v.key(.Right, ui.Mods {}, .PlayerSeekRel { delta_sec: 10.0 })
+        v.key(.Left, ui.Mods { shift: true }, .PlayerSeekRel { delta_sec: -30.0 })
+        v.key(.Right, ui.Mods { shift: true }, .PlayerSeekRel { delta_sec: 30.0 })
+        v.key(.Char { ch: 'h' }, ui.Mods {}, .PlayerSeekRel { delta_sec: -30.0 })
+        v.key(.Char { ch: 'j' }, ui.Mods {}, .PlayerSeekRel { delta_sec: -10.0 })
+        v.key(.Char { ch: 'k' }, ui.Mods {}, .PlayerSeekRel { delta_sec: 10.0 })
+        v.key(.Char { ch: 'l' }, ui.Mods {}, .PlayerSeekRel { delta_sec: 30.0 })
         v.key(.Up, ui.Mods {}, .PlayerVolumeRel { delta: 5.0 })
         v.key(.Down, ui.Mods {}, .PlayerVolumeRel { delta: -5.0 })
+        v.key(.Char { ch: '-' }, ui.Mods {}, .PlayerVolumeRel { delta: -5.0 })
+        v.key(.Char { ch: '=' }, ui.Mods {}, .PlayerVolumeRel { delta: 5.0 })
+        v.key(.Char { ch: '+' }, ui.Mods { shift: true }, .PlayerVolumeRel { delta: 5.0 })
+        v.key(.Char { ch: '9' }, ui.Mods {}, .PlayerVolumeRel { delta: -5.0 })
+        v.key(.Char { ch: '0' }, ui.Mods {}, .PlayerVolumeRel { delta: 5.0 })
         v.key(.Char { ch: 'f' }, ui.Mods {}, .PlayerFullscreen)
         v.key(.Char { ch: 'm' }, ui.Mods {}, .PlayerToggleMute)
+        v.key(.Char { ch: 's' }, ui.Mods {}, .PlayerTogglePopover { popover: .Subtitles })
+        v.key(.Char { ch: 'a' }, ui.Mods {}, .PlayerTogglePopover { popover: .Audio })
+        v.key(.Char { ch: ']' }, ui.Mods {}, .PlayerCycleSpeed)
         v.key(.Char { ch: 'i' }, ui.Mods {}, .PlayerToggleStats)
         v.key(.Char { ch: 'I' }, ui.Mods {}, .PlayerToggleStats)
+        v.key(.Char { ch: 'q' }, ui.Mods {}, .PlayerEscape)
         v.key(.Escape, ui.Mods {}, .PlayerEscape)
 
         // Layer 1: Full-viewport video canvas (on_input_masked attaches AFTER closing `}`).

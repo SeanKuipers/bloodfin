@@ -14,6 +14,9 @@ priv struct TestHarness {
     pub picked_sub_stream: i64 = -1
     pub went_back: u64 = 0
     pub opened_ctx: u64 = 0
+    pub last_seek_delta: f64 = 0.0
+    pub last_vol_delta: f64 = 0.0
+    pub escaped: u64 = 0
 }
 
 priv fn harness_draw(h: TestHarness, mut v: ui.View<Msg>) {
@@ -35,8 +38,22 @@ priv fn harness_on(mut h: TestHarness, move msg: Msg, move cmds: ui.Cmds<Msg>) -
         .PlayerDoubleClick => {
             h.double_clicked += 1
         }
-        .PlayerVolumeRel { .. } => {
+        .PlayerVolumeRel { delta } => {
             h.wheel_events += 1
+            h.last_vol_delta = delta
+        }
+        .PlayerSeekRel { delta_sec } => {
+            h.last_seek_delta = delta_sec
+        }
+        .PlayerTogglePopover { popover } => {
+            if h.app.player_popover == popover {
+                h.app.player_popover = .None
+            } else {
+                h.app.player_popover = popover
+            }
+        }
+        .PlayerEscape => {
+            h.escaped += 1
         }
         .PlayerScrubMove { ratio } => {
             h.scrub_moves += 1
@@ -298,4 +315,34 @@ test "pressing i toggles playback stats overlay and Next Up deduplicates Continu
     assert wrap_bytes.contains("EpisodeWrap_0")
     assert wrap_bytes.contains("EpisodeWrap_5")
     assert wrap_bytes.contains("EpisodeWrap_9")
+}
+
+test "Vim home-row player shortcuts seek, adjust volume, toggle popovers, and quit" {
+    let h = new_player_harness(false)
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'h' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.last_seek_delta == -30.0
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'j' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.last_seek_delta == -10.0
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'k' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.last_seek_delta == 10.0
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'l' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.last_seek_delta == 30.0
+
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: '-' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.last_vol_delta == -5.0
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: '=' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.last_vol_delta == 5.0
+
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'p' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.toggled_pause == 1
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 's' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.app.player_popover == .Subtitles
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'a' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.app.player_popover == .Audio
+    w.input_with(mut h, ui.Input.Key { key: .Char { ch: 'q' }, mods: ui.Mods {} }, harness_draw, harness_on)
+    assert h.escaped == 1
 }

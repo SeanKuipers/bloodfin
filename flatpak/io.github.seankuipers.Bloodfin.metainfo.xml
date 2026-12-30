@@ -67,6 +67,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.6" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Add Vim / home-row player shortcuts: h (-30s), j (-10s), k (+10s), l (+30s), p (pause), -/=/9/0 (volume), s (subtitles), a (audio), ] (speed), and q (stop/back)</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-30">
       <description>
         <ul>
