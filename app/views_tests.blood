@@ -1,0 +1,125 @@
+namespace bloodfin
+
+priv struct TestHarness {
+    pub app: AppState
+    pub woke_hud: u64 = 0
+    pub toggled_pause: u64 = 0
+    pub double_clicked: u64 = 0
+    pub wheel_events: u64 = 0
+    pub scrub_moves: u64 = 0
+    pub scrub_ends: u64 = 0
+}
+
+priv fn harness_draw(h: TestHarness, mut v: ui.View<Msg>) {
+    draw_app(h.app, mut v)
+}
+
+priv fn harness_on(mut h: TestHarness, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .PlayerHudWake => {
+            h.woke_hud += 1
+            h.app.hud_visible = true
+            h.app.hud_needs_wake = false
+        }
+        .PlayerTogglePause => {
+            h.toggled_pause += 1
+            h.app.hud_visible = true
+            h.app.hud_needs_wake = false
+        }
+        .PlayerDoubleClick => {
+            h.double_clicked += 1
+        }
+        .PlayerVolumeRel { .. } => {
+            h.wheel_events += 1
+        }
+        .PlayerScrubMove { ratio } => {
+            h.scrub_moves += 1
+            h.app.scrub_hover_ratio = .Some(ratio)
+        }
+        .PlayerScrubStart { ratio } => {
+            h.app.scrub_dragging = true
+            h.app.scrub_hover_ratio = .Some(ratio)
+        }
+        .PlayerScrubEnd { ratio } => {
+            h.scrub_ends += 1
+            h.app.scrub_dragging = false
+            h.app.scrub_hover_ratio = .Some(ratio)
+        }
+        _ => ()
+    }
+    move cmds
+}
+
+priv fn new_player_harness(hud_visible: bool) -> TestHarness {
+    let app = AppState.new_demo()
+    app.screen = .Player
+    app.video_uploaded = true
+    app.hud_visible = hud_visible
+    app.hud_needs_wake = !hud_visible
+    app.now_playing = NowPlaying {
+        item_id: "e0"
+        title: "S01E06 The Eye"
+        media_source_id: "src1"
+        snapshot: player.Snapshot.starting(120.0, 1200.0, true)
+    }
+    TestHarness { app }
+}
+
+test "hovering video wakes hidden player HUD and clicking pauses video" {
+    let h = new_player_harness(false)
+    let w = ui.Scene.open<Msg>(128u64, 1280.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+
+    // 1. Moving mouse over hidden-HUD video immediately wakes the HUD.
+    w.input_with(mut h, ui.Input.Move { x: 640.0, y: 380.0 }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.woke_hud == 1
+    assert h.app.hud_visible
+
+    // 2. Clicking the video center toggles pause.
+    w.input_with(mut h, ui.Input.Down { x: 640.0, y: 380.0 }, harness_draw, harness_on)
+    w.input_with(mut h, ui.Input.Up { x: 640.0, y: 380.0 }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.toggled_pause == 1
+
+    // 3. Double-clicking fires PlayerDoubleClick (fullscreen).
+    w.input_with(mut h, ui.Input.Down { x: 640.0, y: 380.0 }, harness_draw, harness_on)
+    w.input_with(mut h, ui.Input.Up { x: 640.0, y: 380.0 }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.double_clicked == 1
+
+    // 4. Scrolling wheel adjusts volume.
+    w.input_with(mut h, ui.Input.Wheel {
+        x: 640.0
+        y: 380.0
+        dy: -30.0
+        dx: 0.0
+        phase: .None
+        momentum_phase: .None
+        precise: false
+    }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.wheel_events == 1
+
+    // 5. Clicking the PAUSE button in the bottom-left HUD toggles pause.
+    let before_btn = h.toggled_pause
+    w.input_with(mut h, ui.Input.Move { x: 50.0, y: 730.0 }, harness_draw, harness_on)
+    w.input_with(mut h, ui.Input.Down { x: 50.0, y: 730.0 }, harness_draw, harness_on)
+    w.input_with(mut h, ui.Input.Up { x: 50.0, y: 730.0 }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.toggled_pause == before_btn + 1
+}
+
+test "clicking video directly while HUD is hidden still pauses and wakes HUD" {
+    let h = new_player_harness(false)
+    let w = ui.Scene.open<Msg>(128u64, 1280.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+
+    w.input_with(mut h, ui.Input.Down { x: 640.0, y: 380.0 }, harness_draw, harness_on)
+    w.input_with(mut h, ui.Input.Up { x: 640.0, y: 380.0 }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.toggled_pause == 1
+    assert h.app.hud_visible
+}

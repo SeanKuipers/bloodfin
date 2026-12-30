@@ -977,6 +977,10 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let has_toast = !s.toast_text.is_empty()
     let up_next_cd = np.up_next_countdown_sec()
 
+    let pop_is_none = !popover_open
+    let want_wake = !s.hud_visible || s.hud_needs_wake
+    let root_mask = ui.InputMask.of(.Move).with(.Leave).with(.Wheel)
+
     v.stack("player_root", ui.Box { w: .Fill, h: .Fill, style: st_cinema }) { mut v =>
         // Keyboard shortcuts while inside the in-app player.
         v.key(.Space, ui.Mods {}, .PlayerTogglePause)
@@ -988,46 +992,8 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'm' }, ui.Mods {}, .PlayerToggleMute)
         v.key(.Escape, ui.Mods {}, .PlayerEscape)
 
-        // Show controls on cursor movement (masked to Move/Leave/Wheel only so clicks & keys pass freely).
-        // Only consume .Move when HUD is hidden or its 0.5s keepalive window has elapsed.
-        let pop_is_none = !popover_open
-        let want_wake = !s.hud_visible || s.hud_needs_wake
-        let root_mask = ui.InputMask.of(.Move).with(.Leave).with(.Wheel)
-        v.on_input_masked(root_mask) { move ev =>
-            match ev.kind {
-                .Move => if want_wake { .Send(.PlayerHudWake) } else { .Pass }
-                .Leave => .Send(.PlayerHudLeave)
-                .Wheel { dy, .. } => {
-                    if pop_is_none {
-                        if dy < -0.1 {
-                            .Send(.PlayerVolumeRel { delta: 5.0 })
-                        } else if dy > 0.1 {
-                            .Send(.PlayerVolumeRel { delta: -5.0 })
-                        } else {
-                            .Pass
-                        }
-                    } else {
-                        .Pass
-                    }
-                }
-                _ => .Pass
-            }
-        }
-
-        // Layer 1: Full-viewport video canvas (masked to Down only so Move/Leave/Wheel reach player_root).
+        // Layer 1: Full-viewport video canvas (on_input_masked attaches AFTER closing `}`).
         v.col("p_stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_vid_box }) { mut v =>
-            v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
-                match ev.kind {
-                    .Down { button: .Left, clicks } => {
-                        if clicks >= 2u32 {
-                            .Send(.PlayerDoubleClick)
-                        } else {
-                            .Send(.PlayerTogglePause)
-                        }
-                    }
-                    _ => .Pass
-                }
-            }
             if s.video_uploaded {
                 if ui.ExternalSlot.new(1u32) is .Some(slot) {
                     v.image("video_frame", ui.Size { w: vid_w, h: vid_h }, ui.ImageId.external(slot))
@@ -1037,6 +1003,18 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     draw_stamp(mut v, "buf_st", "BUFFERING STREAM")
                     v.text("buf_t", np.title, st_meta)
                 }
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+            match ev.kind {
+                .Down { button: .Left, clicks } => {
+                    if clicks >= 2u32 {
+                        .Send(.PlayerDoubleClick)
+                    } else {
+                        .Send(.PlayerTogglePause)
+                    }
+                }
+                _ => .Pass
             }
         }
 
@@ -1063,23 +1041,8 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
 
-                // Center canvas zone: masked to Down only so Move/Wheel reach player_root and child buttons stay clickable.
+                // Center canvas zone: masked to Down only (attached AFTER closing `}`) so Move/Wheel reach player_root.
                 v.col("p_mid_click", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.all(16.0) }) { mut v =>
-                    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
-                        match ev.kind {
-                            .Down { button: .Left, clicks } => {
-                                if !pop_is_none {
-                                    .Send(.PlayerClosePopover)
-                                } else if clicks >= 2u32 {
-                                    .Send(.PlayerDoubleClick)
-                                } else {
-                                    .Send(.PlayerTogglePause)
-                                }
-                            }
-                            _ => .Pass
-                        }
-                    }
-
                     v.row("p_toast_row", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
                         if has_toast {
                             v.row("p_toast", ui.Box { w: .Hug, h: .Hug, style: st_toast }) { mut v =>
@@ -1098,6 +1061,20 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                         }
                     }
                 }
+                v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, clicks } => {
+                            if !pop_is_none {
+                                .Send(.PlayerClosePopover)
+                            } else if clicks >= 2u32 {
+                                .Send(.PlayerDoubleClick)
+                            } else {
+                                .Send(.PlayerTogglePause)
+                            }
+                        }
+                        _ => .Pass
+                    }
+                }
 
                 // Bottom floating Bloodfin control deck
                 v.col("p_bot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: st_bot }) { mut v =>
@@ -1112,24 +1089,24 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                         }
                     }
 
-                    // Drag-to-scrub & hover timeline hit area (18pt tall, masked to pointer events only)
+                    // Drag-to-scrub & hover timeline hit area (18pt tall, on_input_masked AFTER closing `}`).
                     v.row("p_scrub", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
-                        v.on_input_masked(ui.InputMask.pointer()) { move ev =>
-                            let frac = if ev.rect.w > 1.0 {
-                                ui.clamp01((ev.x - ev.rect.x) / ev.rect.w)
-                            } else {
-                                0.0
-                            }
-                            match ev.kind {
-                                .Down { button: .Left, .. } => .Send(.PlayerScrubStart { ratio: frac })
-                                .Move => .Send(.PlayerScrubMove { ratio: frac })
-                                .Up { button: .Left } => .Send(.PlayerScrubEnd { ratio: frac })
-                                .Cancel | .Leave => .Send(.PlayerScrubLeave)
-                                _ => .Pass
-                            }
-                        }
                         v.row("p_prog", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 5.0 }, style: st_track }) { mut v =>
                             v.rect("p_fill", ui.Box { w: .Fixed { pt: bar_w * display_ratio }, h: .Fixed { pt: 5.0 }, style: st_fill })
+                        }
+                    }
+                    v.on_input_masked(ui.InputMask.pointer()) { move ev =>
+                        let frac = if ev.rect.w > 1.0 {
+                            ui.clamp01((ev.x - ev.rect.x) / ev.rect.w)
+                        } else {
+                            0.0
+                        }
+                        match ev.kind {
+                            .Down { button: .Left, .. } => .Send(.PlayerScrubStart { ratio: frac })
+                            .Move => .Send(.PlayerScrubMove { ratio: frac })
+                            .Up { button: .Left } => .Send(.PlayerScrubEnd { ratio: frac })
+                            .Cancel | .Leave => .Send(.PlayerScrubLeave)
+                            _ => .Pass
                         }
                     }
 
@@ -1160,18 +1137,6 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
         } else if has_toast || np.active_intro_end_sec().is_some() || up_next_cd.is_some() {
             // Subtle floating overlays even while HUD is hidden (clicks on empty space still pause & wake HUD).
             v.col("p_hid_overlay", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.all(24.0) }) { mut v =>
-                v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
-                    match ev.kind {
-                        .Down { button: .Left, clicks } => {
-                            if clicks >= 2u32 {
-                                .Send(.PlayerDoubleClick)
-                            } else {
-                                .Send(.PlayerTogglePause)
-                            }
-                        }
-                        _ => .Pass
-                    }
-                }
                 v.row("p_hid_top", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
                     if has_toast {
                         v.row("p_toast_h", ui.Box { w: .Hug, h: .Hug, style: st_toast }) { mut v =>
@@ -1189,6 +1154,39 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+                match ev.kind {
+                    .Down { button: .Left, clicks } => {
+                        if clicks >= 2u32 {
+                            .Send(.PlayerDoubleClick)
+                        } else {
+                            .Send(.PlayerTogglePause)
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+        }
+    }
+    // Attach Move/Leave/Wheel AFTER closing `player_root` so hover anywhere over the player wakes the HUD!
+    v.on_input_masked(root_mask) { move ev =>
+        match ev.kind {
+            .Move => if want_wake { .Send(.PlayerHudWake) } else { .Pass }
+            .Leave => .Send(.PlayerHudLeave)
+            .Wheel { dy, .. } => {
+                if pop_is_none {
+                    if dy < -0.1 {
+                        .Send(.PlayerVolumeRel { delta: 5.0 })
+                    } else if dy > 0.1 {
+                        .Send(.PlayerVolumeRel { delta: -5.0 })
+                    } else {
+                        .Pass
+                    }
+                } else {
+                    .Pass
+                }
+            }
+            _ => .Pass
         }
     }
 }
