@@ -356,6 +356,15 @@ pub fn set_favorite_request(s: Session, item_id: str, favorite: bool) -> Request
     }
 }
 
+pub fn clear_resume_progress_request(s: Session, item_id: str) -> RequestSpec {
+    RequestSpec {
+        method: .Post
+        url: "${s.server_url}/UserItems/${url_encode(item_id)}/UserData?userId=${s.user_id}"
+        auth_header: session_auth_header(s)
+        body: "{\"PlaybackPositionTicks\":0}"
+    }
+}
+
 pub fn image_request(s: Session, img: ImageRef, fill_w: u64, fill_h: u64) -> RequestSpec {
     let tag_q = if img.tag.is_empty() { "" } else { "&tag=${url_encode(img.tag)}" }
     RequestSpec {

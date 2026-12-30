@@ -2,29 +2,184 @@ namespace bloodfin
 
 pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
     let st_root = v.style(style_root())
-    v.col("root", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
-        if s.screen == .Connect {
-            draw_connect(s, mut v)
-        } else if s.screen == .Player {
-            draw_player_screen(s, mut v)
-        } else {
-            draw_topbar(s, mut v)
-            v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                match s.screen {
-                    .Connect | .Player => ()
-                    .Home => draw_home(s, mut v)
-                    .Movies => draw_library(s, true, mut v)
-                    .Shows => draw_library(s, false, mut v)
-                    .Libraries => draw_libraries_screen(s, mut v)
-                    .Search => draw_search(s, mut v)
-                    .Detail => draw_detail(s, mut v)
+    v.stack("app_stack", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.screen == .Connect {
+                draw_connect(s, mut v)
+            } else if s.screen == .Player {
+                draw_player_screen(s, mut v)
+            } else {
+                draw_topbar(s, mut v)
+                v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    match s.screen {
+                        .Connect | .Player => ()
+                        .Home => draw_home(s, mut v)
+                        .Movies => draw_library(s, true, mut v)
+                        .Shows => draw_library(s, false, mut v)
+                        .Libraries => draw_libraries_screen(s, mut v)
+                        .Search => draw_search(s, mut v)
+                        .Detail => draw_detail(s, mut v)
+                    }
+                }
+                if s.now_playing.snapshot.is_active() {
+                    draw_now_playing_bar(s, mut v)
                 }
             }
-            if s.now_playing.snapshot.is_active() {
-                draw_now_playing_bar(s, mut v)
+        }
+
+        if s.context_menu is .Some(cm) {
+            draw_context_menu(cm, mut v)
+        }
+    }
+}
+
+priv fn draw_context_menu(cm: ContextMenuState, mut v: ui.View<Msg>) {
+    let vp = v.vp()
+    let vp_w = if vp.w > 320.0 { vp.w } else { 1280.0 }
+    let vp_h = if vp.h > 240.0 { vp.h } else { 760.0 }
+    let menu_w = 276.0f32
+    let est_h = 440.0f32
+
+    let raw_x = if cm.x < 8.0 { 8.0 } else { cm.x }
+    let raw_y = if cm.y < 8.0 { 8.0 } else { cm.y }
+    let max_x = if vp_w > menu_w + 12.0 { vp_w - menu_w - 12.0 } else { 8.0 }
+    let max_y = if vp_h > est_h + 12.0 { vp_h - est_h - 12.0 } else { 8.0 }
+    let px = if raw_x > max_x { max_x } else { raw_x }
+    let py = if raw_y > max_y { max_y } else { raw_y }
+
+    let st_dim = v.style(ui.Style { bg: .Some(ca(0x000000, 0.25)) })
+    let st_menu = v.style(ui.Style {
+        bg: .Some(c(COL_SUNKEN))
+        border: .Some(c(COL_CRIMSON))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.all(10.0)
+    })
+    let st_title = v.style(style_text_title())
+    let st_muted = v.style(style_text_muted())
+    let st_line = v.style(style_hairline())
+    let st_item = v.style(ui.Style {
+        bg: .Some(c(COL_SURFACE))
+        hover_bg: .Some(c(COL_HOVER))
+        pressed_bg: .Some(c(COL_PRESSED))
+        border: .Some(c(COL_BORDER))
+        hover_border: .Some(c(COL_BORDER_STRONG))
+        border_w: 1.0
+        color: .Some(c(COL_TEXT))
+        font: ui.Font { face: ui.FACE_MEDIUM, size_pt: 12.0, explicit_face: true }
+        radius: 2.0
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+    let st_danger = v.style(ui.Style {
+        bg: .Some(c(COL_CRIMSON_SOFT))
+        hover_bg: .Some(c(COL_CRIMSON))
+        pressed_bg: .Some(c(COL_CRIMSON_PRESSED))
+        border: .Some(c(COL_CRIMSON))
+        border_w: 1.0
+        color: .Some(c(COL_TEXT))
+        hover_color: .Some(c(COL_STAMP_INK))
+        pressed_color: .Some(c(COL_STAMP_INK))
+        font: ui.Font { face: ui.FACE_BOLD, size_pt: 12.0, explicit_face: true }
+        radius: 2.0
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+
+    let it = cm.item
+    let is_ep = it.kind == .Episode
+    let is_playable = it.kind == .Movie || it.kind == .Episode
+    let has_resume = it.playback_position_ticks > 10_000_000u64
+
+    v.col("ctx_backdrop", ui.Box {
+        w: .Fill
+        h: .Fill
+        pad: ui.Insets { left: px, top: py, right: 0.0, bottom: 0.0 }
+        style: st_dim
+    }) { mut v =>
+        v.on_click(.CloseContextMenu)
+        v.key(.Escape, ui.Mods {}, .CloseContextMenu)
+
+        v.col("ctx_panel", ui.Box { w: .Fixed { pt: menu_w }, h: .Hug, gap: 6.0, style: st_menu }) { mut v =>
+            v.row("ctx_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                draw_stamp(mut v, "ck", it.kind.label())
+                if is_ep {
+                    let epc = jellyfin.format_episode_code(it.parent_index, it.index_number)
+                    if !epc.is_empty() {
+                        draw_badge(mut v, "ce", epc)
+                    }
+                }
+            }
+            v.text("ctx_name", it.name, st_title)
+            if is_ep && !it.series_name.is_empty() {
+                v.text("ctx_ser", it.series_name, st_muted)
+            }
+            v.rect("ctx_hr1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_line })
+
+            if is_playable {
+                let plbl = if has_resume { "RESUME PLAYBACK" } else { "PLAY NOW" }
+                v.button_box("ctx_play", plbl, .Fill, .Hug, st_item, .ContextPlay { resume: has_resume })
+            }
+            v.button_box("ctx_open", "OPEN DETAILS", .Fill, .Hug, st_item, .ContextOpenDetails)
+            if is_ep && !it.series_id.is_empty() {
+                v.button_box("ctx_series", "GO TO SERIES ->", .Fill, .Hug, st_item, .ContextGoToSeries)
+            }
+            v.button_box(
+                "ctx_watched",
+                if it.played { "MARK UNWATCHED" } else { "MARK WATCHED" },
+                .Fill,
+                .Hug,
+                st_item,
+                .ContextTogglePlayed,
+            )
+            v.button_box(
+                "ctx_fav",
+                if it.is_favorite { "REMOVE FAVORITE" } else { "ADD TO FAVORITES" },
+                .Fill,
+                .Hug,
+                st_item,
+                .ContextToggleFavorite,
+            )
+
+            let show_remove_resume = cm.source == .Resume || has_resume
+            let show_hide_next = cm.source == .NextUp || (is_ep && !it.series_id.is_empty())
+            if show_remove_resume || show_hide_next {
+                v.rect("ctx_hr2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_line })
+            }
+            if show_remove_resume {
+                v.button_box("ctx_rm_res", "REMOVE FROM CONTINUE WATCHING", .Fill, .Hug, st_danger, .ContextRemoveFromResume)
+            }
+            if show_hide_next {
+                v.button_box("ctx_hide_nu", "HIDE SHOW FROM NEXT UP", .Fill, .Hug, st_danger, .ContextHideNextUp)
+                v.button_box("ctx_ser_done", "MARK ENTIRE SERIES WATCHED", .Fill, .Hug, st_item, .ContextMarkSeriesWatched)
             }
         }
     }
+}
+
+priv fn attach_card_right_click(mut v: ui.View<Msg>, item: jellyfin.MediaItem, source: ContextSource) {
+    let owned = item.clone_item()
+    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+        match ev.kind {
+            .Down { button: .Right, .. } => .Send(.OpenContextMenu {
+                item: owned.clone_item()
+                source
+                x: ev.rect.x + ev.x
+                y: ev.rect.y + ev.y
+            })
+            _ => .Pass
+        }
+    }
+}
+
+priv fn is_series_hidden_next_up(s: AppState, series_id: str) -> bool {
+    if series_id.is_empty() {
+        return false
+    }
+    for sid in s.hidden_next_up_series {
+        if sid == series_id {
+            return true
+        }
+    }
+    false
 }
 
 priv fn draw_stamp(mut v: ui.View<Msg>, key: str, label: str) {
@@ -215,6 +370,7 @@ priv fn draw_landscape_card(
     key: str,
     item: jellyfin.MediaItem,
     card_w: f32,
+    source: ContextSource,
 ) {
     let st_card = v.style(style_card())
     let st_title = v.style(style_text_title())
@@ -296,6 +452,7 @@ priv fn draw_landscape_card(
             }
         }
     }
+    attach_card_right_click(mut v, item, source)
 }
 
 /// 2:3 portrait poster card used for Recently Added, Movies, TV Shows, and Search.
@@ -386,13 +543,14 @@ priv fn draw_poster_card(
             }
         }
     }
+    attach_card_right_click(mut v, item, .General)
 }
 
-priv fn draw_landscape_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyfin.MediaItem], cols: u64, card_w: f32) {
+priv fn draw_landscape_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyfin.MediaItem], cols: u64, card_w: f32, source: ContextSource) {
     let limit = if items.len() < cols { items.len() } else { cols }
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
         for i in 0..limit {
-            draw_landscape_card(s, mut v, "lc_${i}", items[i], card_w)
+            draw_landscape_card(s, mut v, "lc_${i}", items[i], card_w, source)
         }
     }
 }
@@ -409,9 +567,20 @@ priv fn draw_poster_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jell
 priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
     let st_muted = v.style(style_text_muted())
     let st_err = v.style(style_text_error())
+    let st_ghost = v.style(style_btn_ghost())
     let vp_w = v.vp().w
     let (land_cols, land_w) = calc_landscape_grid(vp_w)
     let (port_cols, port_w) = calc_portrait_grid(vp_w)
+
+    let visible_next_up: Vec<jellyfin.MediaItem> = []
+    let hidden_next_count = 0u64
+    for it in s.next_up_items {
+        if is_series_hidden_next_up(s, it.series_id) {
+            hidden_next_count += 1
+        } else {
+            visible_next_up.push(it.clone_item())
+        }
+    }
 
     v.scroll("home_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
         v.col("home_col", ui.Box { w: .Fill, h: .Hug, gap: 26.0 }) { mut v =>
@@ -421,13 +590,21 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
             if !s.resume_items.is_empty() {
                 v.col("sec_resume", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
                     draw_section_header(mut v, "hdr_resume", "CONTINUE WATCHING", s.resume_items.len())
-                    draw_landscape_row(s, mut v, "row_resume", s.resume_items.view_of(), land_cols, land_w)
+                    draw_landscape_row(s, mut v, "row_resume", s.resume_items.view_of(), land_cols, land_w, .Resume)
                 }
             }
-            if !s.next_up_items.is_empty() {
+            if !visible_next_up.is_empty() || hidden_next_count > 0 {
                 v.col("sec_next", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-                    draw_section_header(mut v, "hdr_next", "NEXT UP // TV", s.next_up_items.len())
-                    draw_landscape_row(s, mut v, "row_next", s.next_up_items.view_of(), land_cols, land_w)
+                    draw_section_header(mut v, "hdr_next", "NEXT UP // TV", visible_next_up.len())
+                    if hidden_next_count > 0 {
+                        v.row("nu_hidden_bar", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.text("nu_hlbl", "${hidden_next_count} show(s) hidden from Next Up (right-click any card to manage)", st_muted)
+                            v.button_styled("nu_restore", "RESTORE HIDDEN", st_ghost, .RestoreHiddenNextUp)
+                        }
+                    }
+                    if !visible_next_up.is_empty() {
+                        draw_landscape_row(s, mut v, "row_next", visible_next_up.view_of(), land_cols, land_w, .NextUp)
+                    }
                 }
             }
             if !s.latest_movies.is_empty() {
@@ -1011,6 +1188,7 @@ priv fn draw_episode_row(s: AppState, mut v: ui.View<Msg>, key: str, ep: jellyfi
             v.button_styled("info", "DETAILS", st_ghost, .OpenItem { item_id: ep.id.clone(), kind: .Episode })
         }
     }
+    attach_card_right_click(mut v, ep, .General)
 }
 
 priv fn draw_player_popover(s: AppState, mut v: ui.View<Msg>) {
@@ -1301,7 +1479,7 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                     }
                     v.on_input_masked(ui.InputMask.pointer()) { move ev =>
                         let frac = if ev.rect.w > 1.0 {
-                            ui.clamp01((ev.x - ev.rect.x) / ev.rect.w)
+                            ui.clamp01(ev.x / ev.rect.w)
                         } else {
                             0.0
                         }

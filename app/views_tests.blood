@@ -8,6 +8,8 @@ priv struct TestHarness {
     pub wheel_events: u64 = 0
     pub scrub_moves: u64 = 0
     pub scrub_ends: u64 = 0
+    pub opened_item_id: str = ""
+    pub opened_ctx: u64 = 0
 }
 
 priv fn harness_draw(h: TestHarness, mut v: ui.View<Msg>) {
@@ -44,6 +46,22 @@ priv fn harness_on(mut h: TestHarness, move msg: Msg, move cmds: ui.Cmds<Msg>) -
             h.scrub_ends += 1
             h.app.scrub_dragging = false
             h.app.scrub_hover_ratio = .Some(ratio)
+        }
+        .OpenItem { item_id, .. } => {
+            h.opened_item_id = item_id
+        }
+        .OpenContextMenu { item, source, x, y } => {
+            h.opened_ctx += 1
+            h.app.context_menu = .Some(ContextMenuState { item, source, x, y })
+        }
+        .CloseContextMenu => {
+            h.app.context_menu = .None
+        }
+        .ContextHideNextUp => {
+            let menu = std.mem.replace(mut h.app.context_menu, .None)
+            if menu is .Some(cm) {
+                h.app.hidden_next_up_series.push(cm.item.series_id.clone())
+            }
         }
         _ => ()
     }
@@ -122,4 +140,26 @@ test "clicking video directly while HUD is hidden still pauses and wakes HUD" {
     let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
     assert h.toggled_pause == 1
     assert h.app.hud_visible
+}
+
+test "right-clicking a Home card opens context menu while left-click still opens details" {
+    let h = TestHarness { app: AppState.new_demo() }
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+
+    // Left-click on first Continue Watching card (x=140, y=220) opens item details.
+    w.input_with(mut h, ui.Input.Down { x: 140.0, y: 220.0 }, harness_draw, harness_on)
+    w.input_with(mut h, ui.Input.Up { x: 140.0, y: 220.0 }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.opened_item_id == "m1"
+    assert h.opened_ctx == 0
+
+    // Right-click on first Next Up card (x=140, y=580) opens the floating context menu.
+    let rm = ui.engine.InputMeta { button: ui.Button.Right }
+    w.input_with_meta(mut h, ui.Input.Down { x: 140.0, y: 580.0 }, rm, harness_draw, harness_on)
+    w.input_with_meta(mut h, ui.Input.Up { x: 140.0, y: 580.0 }, rm, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.opened_ctx == 1
+    assert h.app.context_menu.is_some()
 }

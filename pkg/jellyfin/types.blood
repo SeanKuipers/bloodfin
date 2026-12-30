@@ -243,6 +243,7 @@ pub struct AppConfig {
     pub video_quality: str = "720p"
     pub preferred_audio_lang: str = ""
     pub preferred_sub_lang: str = ""
+    pub hidden_next_up_series: Vec<str> = []
 }
 
 /// Request descriptor built purely from Jellyfin endpoints.

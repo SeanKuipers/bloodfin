@@ -14,6 +14,7 @@ priv fn save_current_config(s: AppState) needs { std.sys.Env, std.sys.Fs } {
             video_quality: quality
             preferred_audio_lang: s.preferred_audio_lang.clone()
             preferred_sub_lang: s.preferred_sub_lang.clone()
+            hidden_next_up_series: [sid.clone() for sid in s.hidden_next_up_series]
         }
     } else {
         jellyfin.AppConfig {
@@ -22,6 +23,7 @@ priv fn save_current_config(s: AppState) needs { std.sys.Env, std.sys.Fs } {
             video_quality: quality
             preferred_audio_lang: s.preferred_audio_lang.clone()
             preferred_sub_lang: s.preferred_sub_lang.clone()
+            hidden_next_up_series: [sid.clone() for sid in s.hidden_next_up_series]
         }
     }
     let _ = jellyfin.save_config(cfg)
@@ -1178,6 +1180,122 @@ priv fn handle_msg(
                 }
             }
         }
+        .OpenContextMenu { item, source, x, y } => {
+            s.context_menu = .Some(ContextMenuState { item, source, x, y })
+        }
+        .CloseContextMenu => {
+            s.context_menu = .None
+        }
+        .ContextPlay { resume } => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                let it = cm.item
+                if !s.demo_mode {
+                    if s.session is .Some(sess) {
+                        let is_ep = it.kind == .Episode
+                        let epc = jellyfin.format_episode_code(it.parent_index, it.index_number)
+                        let title = if is_ep && !epc.is_empty() { "${epc} ${it.name}" } else { it.name.clone() }
+                        let start_sec = if resume { jellyfin.ticks_to_seconds(it.playback_position_ticks) } else { 0.0 }
+                        submit_req(mut s, pool, jellyfin.playback_info_request(sess, it.id), .PlaybackInfo {
+                            item_id: it.id.clone()
+                            title
+                            start_sec
+                            is_episode: is_ep
+                            series_id: it.series_id.clone()
+                            season_id: it.season_id.clone()
+                        })
+                    }
+                }
+            }
+        }
+        .ContextOpenDetails => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                open_item_detail(mut s, pool, cm.item.id.clone(), cm.item.kind)
+            }
+        }
+        .ContextGoToSeries => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                if !cm.item.series_id.is_empty() {
+                    open_item_detail(mut s, pool, cm.item.series_id.clone(), .Series)
+                }
+            }
+        }
+        .ContextTogglePlayed => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                let next_played = !cm.item.played
+                let iid = cm.item.id.clone()
+                if next_played {
+                    s.resume_items = [it.clone_item() for it in s.resume_items if it.id != iid]
+                }
+                if !s.demo_mode {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.set_played_request(sess, iid, next_played), .FireAndForget)
+                        fetch_home(mut s, pool)
+                    }
+                }
+            }
+        }
+        .ContextToggleFavorite => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                let next_fav = !cm.item.is_favorite
+                let iid = cm.item.id.clone()
+                if !s.demo_mode {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.set_favorite_request(sess, iid, next_fav), .FireAndForget)
+                    }
+                }
+            }
+        }
+        .ContextRemoveFromResume => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                let iid = cm.item.id.clone()
+                s.resume_items = [it.clone_item() for it in s.resume_items if it.id != iid]
+                if !s.demo_mode {
+                    if s.session is .Some(sess) {
+                        submit_req(mut s, pool, jellyfin.clear_resume_progress_request(sess, iid), .FireAndForget)
+                        submit_req(mut s, pool, jellyfin.playback_stopped_request(sess, iid, "", 0u64), .FireAndForget)
+                    }
+                }
+            }
+        }
+        .ContextHideNextUp => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                let sid = if !cm.item.series_id.is_empty() { cm.item.series_id.clone() } else { cm.item.id.clone() }
+                if !sid.is_empty() && !is_series_hidden_next_up(s, sid) {
+                    s.hidden_next_up_series.push(sid)
+                    if !s.demo_mode {
+                        save_current_config(s)
+                    }
+                }
+            }
+        }
+        .ContextMarkSeriesWatched => {
+            let menu = std.mem.replace(mut s.context_menu, .None)
+            if menu is .Some(cm) {
+                let sid = if !cm.item.series_id.is_empty() { cm.item.series_id.clone() } else { cm.item.id.clone() }
+                if !sid.is_empty() {
+                    s.next_up_items = [it.clone_item() for it in s.next_up_items if it.series_id != sid]
+                    s.resume_items = [it.clone_item() for it in s.resume_items if it.series_id != sid]
+                    if !s.demo_mode {
+                        if s.session is .Some(sess) {
+                            submit_req(mut s, pool, jellyfin.set_played_request(sess, sid, true), .FireAndForget)
+                        }
+                    }
+                }
+            }
+        }
+        .RestoreHiddenNextUp => {
+            s.hidden_next_up_series = []
+            if !s.demo_mode {
+                save_current_config(s)
+            }
+        }
         .OpenPlayerView => {
             if s.now_playing.snapshot.is_active() {
                 if s.screen != .Player {
@@ -1643,6 +1761,7 @@ pub fn main() -> u8 {
         let demo = false
         let demo_detail = false
         let demo_player = false
+        let demo_menu = false
         let force_connect = false
         for i in 0..args.len() {
             if args[i] == "--demo" {
@@ -1653,6 +1772,9 @@ pub fn main() -> u8 {
             } else if args[i] == "--demo-player" {
                 demo = true
                 demo_player = true
+            } else if args[i] == "--demo-menu" {
+                demo = true
+                demo_menu = true
             } else if args[i] == "--connect" {
                 force_connect = true
             }
@@ -1709,6 +1831,13 @@ pub fn main() -> u8 {
                         index_number: .Some(7)
                     })
                 }
+            } else if demo_menu && !d.next_up_items.is_empty() {
+                d.context_menu = .Some(ContextMenuState {
+                    item: d.next_up_items[0].clone_item()
+                    source: .NextUp
+                    x: 240.0
+                    y: 420.0
+                })
             }
             move d
         } else {
@@ -1720,6 +1849,7 @@ pub fn main() -> u8 {
                 video_1080p: cfg.video_quality == "1080p"
                 preferred_audio_lang: cfg.preferred_audio_lang.clone()
                 preferred_sub_lang: cfg.preferred_sub_lang.clone()
+                hidden_next_up_series: [sid.clone() for sid in cfg.hidden_next_up_series]
             }
             if !force_connect && !cfg.server_url.is_empty() && !cfg.access_token.is_empty() && !cfg.user_id.is_empty() {
                 s.session = .Some(jellyfin.Session {

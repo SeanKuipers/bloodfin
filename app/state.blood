@@ -28,6 +28,20 @@ pub enum PlayerPopover {
     Subtitles
 }
 
+@derive(Copy, Eq, Show)
+pub enum ContextSource {
+    Resume
+    NextUp
+    General
+}
+
+pub struct ContextMenuState {
+    pub item: jellyfin.MediaItem
+    pub source: ContextSource = .General
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
 pub struct TrackChoice {
     pub stream_index: i64 = -1
     pub mpv_id: i64 = -1
@@ -262,6 +276,19 @@ pub enum Msg {
     TogglePlayedCurrent
     ToggleFavoriteCurrent
 
+    // Right-click context menu & list management
+    OpenContextMenu { item: jellyfin.MediaItem, source: ContextSource, x: f32, y: f32 }
+    CloseContextMenu
+    ContextPlay { resume: bool }
+    ContextOpenDetails
+    ContextGoToSeries
+    ContextTogglePlayed
+    ContextToggleFavorite
+    ContextRemoveFromResume
+    ContextHideNextUp
+    ContextMarkSeriesWatched
+    RestoreHiddenNextUp
+
     // Player controls (in-app single-window cinema view)
     OpenPlayerView
     ExitPlayer
@@ -312,6 +339,10 @@ pub struct AppState {
     pub video_1080p: bool = false
     pub preferred_audio_lang: str = ""
     pub preferred_sub_lang: str = ""
+    pub hidden_next_up_series: Vec<str> = []
+
+    // Floating right-click context menu
+    pub context_menu: Option<ContextMenuState> = .None
 
     // Quick Connect
     pub qc_active: bool = false

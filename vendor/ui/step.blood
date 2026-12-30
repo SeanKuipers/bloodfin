@@ -5043,6 +5043,36 @@ fn input_finish<Msg>(mut w: Scene<Msg>, need: ui.engine.FrameKind) {
 /// for a `Rebuild`, and a tick for a `Rebuild` for a moving `View.spring`, a `Relayout` for a live
 /// size spring or `Paint` for other motion.
 @inline
+pub fn Scene.input_with_meta<A, Msg: std.Clone + std.Storable>(
+    mut w: ui.Scene<Msg>,
+    mut app: A,
+    ev: ui.Input,
+    meta: ui.engine.InputMeta,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on },
+) {
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut w, ev, 0u64, meta)
+    let done = false
+    defer { if !done { drv.abort(mut w) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(app, mut w.draft)
+                pump = drv.after_draw(mut w)
+            }
+            .On { msg } => {
+                let sink = dispatch_prepare(mut w)
+                let sink2 = on(mut app, move msg, move sink)
+                dispatch_enqueue(mut w, move sink2)
+                pump = drv.after_on(mut w)
+            }
+        }
+    }
+    done = true
+}
+
+@inline
 pub fn Scene.input_with<A, Msg: std.Clone + std.Storable>(
     mut w: ui.Scene<Msg>,
     mut app: A,
