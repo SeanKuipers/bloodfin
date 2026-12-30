@@ -602,6 +602,7 @@ priv fn handle_http_done(
                     s.qc_code = ""
                     s.qc_secret = ""
                     s.password = ""
+                    s.show_password = false
                     s.error_line = ""
                     s.status_line = "CONNECTED  ${sess.server_url}"
                     s.session = .Some(move sess)
@@ -832,6 +833,7 @@ priv fn handle_msg(
         .SetServerUrl { value } => s.server_url = value
         .SetUsername { value } => s.username = value
         .SetPassword { value } => s.password = value
+        .ToggleShowPassword => s.show_password = !s.show_password
         .SubmitLogin => {
             let base = jellyfin.normalize_base_url(s.server_url)
             if base.is_empty() || s.username.trim().is_empty() {
@@ -873,6 +875,8 @@ priv fn handle_msg(
             s.needs_clear_video = true
             s.player_popover = .None
             s.session = .None
+            s.password = ""
+            s.show_password = false
             s.screen = .Connect
             s.resume_items = []
             s.next_up_items = []

@@ -324,8 +324,16 @@ priv fn draw_connect(s: AppState, mut v: ui.View<Msg>) {
                     v.on_key(.Enter, ui.Mods {}, .SubmitLogin)
                 }
                 v.col("f_pass", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
-                    v.text("lbl", "PASSWORD", st_faint)
-                    v.field("password", "password (or use Quick Connect below)", s.password, ui.FieldSpec { style: st_input }) { move val =>
+                    v.row("pass_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.text("lbl", "PASSWORD", st_faint)
+                        v.button_styled("toggle_pw", if s.show_password { "HIDE" } else { "SHOW" }, st_ghost, .ToggleShowPassword)
+                    }
+                    v.field(
+                        "password",
+                        "password (or use Quick Connect below)",
+                        s.password,
+                        ui.FieldSpec { style: st_input, secret: !s.show_password },
+                    ) { move val =>
                         .SetPassword { value: val }
                     }
                     v.on_key(.Enter, ui.Mods {}, .SubmitLogin)

@@ -224,6 +224,7 @@ pub enum Msg {
     SetServerUrl { value: str }
     SetUsername { value: str }
     SetPassword { value: str }
+    ToggleShowPassword
     SubmitLogin
     StartQuickConnect
     CancelQuickConnect
@@ -330,6 +331,7 @@ pub struct AppState {
     pub server_url: str = ""
     pub username: str = ""
     pub password: str = ""
+    pub show_password: bool = false
     pub device_id: str = "bloodfin-steamframe-aarch64"
     pub status_line: str = ""
     pub error_line: str = ""
