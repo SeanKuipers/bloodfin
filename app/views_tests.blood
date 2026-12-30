@@ -417,3 +417,22 @@ test "resizing or maximizing viewport rebuilds home grid columns to fill wide sc
     assert c7_rect.x + c7_rect.w > 2400.0
     assert w.rect_of(row1).is_none()
 }
+
+test "skip mode cycles ASK -> AUTO INTRO -> AUTO ALL -> OFF and AUTO INTRO preserves recaps" {
+    assert next_skip_mode("ask") == "auto_intro"
+    assert next_skip_mode("auto_intro") == "auto_all"
+    assert next_skip_mode("auto_all") == "off"
+    assert next_skip_mode("off") == "ask"
+    assert normalize_skip_mode("auto") == "auto_all"
+
+    assert should_auto_skip("auto_intro", .Intro)
+    assert should_auto_skip("auto_intro", .Outro)
+    assert !should_auto_skip("auto_intro", .Recap)
+    assert !should_auto_skip("auto_intro", .Preview)
+
+    assert should_auto_skip("auto_all", .Intro)
+    assert should_auto_skip("auto_all", .Recap)
+    assert should_auto_skip("auto_all", .Outro)
+    assert !should_auto_skip("ask", .Intro)
+    assert !should_auto_skip("off", .Intro)
+}

@@ -228,8 +228,8 @@ priv fn draw_topbar(s: AppState, mut v: ui.View<Msg>) {
     let st_muted = v.style(style_text_muted())
     let st_ghost = v.style(style_btn_ghost())
     let st_qual = v.style(style_btn_pill(s.video_1080p))
-    let st_skip_opt = v.style(style_btn_pill(s.skip_mode == "auto"))
-    let skip_lbl = if s.skip_mode == "auto" { "SKIP: AUTO" } else if s.skip_mode == "off" { "SKIP: OFF" } else { "SKIP: ASK" }
+    let st_skip_opt = v.style(style_btn_pill(skip_mode_is_auto(s.skip_mode)))
+    let skip_lbl = skip_mode_label(s.skip_mode)
 
     let tab_home = v.style(style_btn_tab(s.screen == .Home))
     let tab_movies = v.style(style_btn_tab(s.screen == .Movies))
@@ -1576,8 +1576,8 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
     let st_ghost = v.style(style_btn_ghost())
     let st_qual = v.style(style_btn_pill(s.video_1080p))
     let st_info = v.style(style_btn_pill(s.show_stats_overlay))
-    let st_skip_mode = v.style(style_btn_pill(s.skip_mode == "auto"))
-    let skip_mode_lbl = if s.skip_mode == "auto" { "SKIP: AUTO" } else if s.skip_mode == "off" { "SKIP: OFF" } else { "SKIP: ASK" }
+    let st_skip_mode = v.style(style_btn_pill(skip_mode_is_auto(s.skip_mode)))
+    let skip_mode_lbl = skip_mode_label(s.skip_mode)
     let active_skip: Option<jellyfin.MediaSegment> = if s.skip_mode != "off" { np.active_skip_segment() } else { .None }
     let st_aud_btn = v.style(style_btn_pill(s.player_popover == .Audio))
     let st_sub_btn = v.style(style_btn_pill(s.player_popover == .Subtitles))

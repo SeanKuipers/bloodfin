@@ -1140,20 +1140,12 @@ priv fn handle_msg(
             }
         }
         .CycleSkipMode => {
-            let next = if s.skip_mode == "ask" {
-                "auto"
-            } else if s.skip_mode == "auto" {
-                "off"
-            } else {
-                "ask"
-            }
-            s.skip_mode = next
+            s.skip_mode = next_skip_mode(s.skip_mode)
             if !s.demo_mode {
                 save_current_config(s)
             }
             if s.screen == .Player {
-                let lbl = if s.skip_mode == "auto" { "AUTO" } else if s.skip_mode == "off" { "OFF" } else { "ASK" }
-                show_toast(mut s, "INTRO/OUTRO SKIP: ${lbl}")
+                show_toast(mut s, skip_mode_label(s.skip_mode))
             }
         }
         .SetMoviesView { view_id } => {
@@ -1864,10 +1856,10 @@ priv fn poll_background(
             }
             s.now_playing.snapshot = snap
 
-            // Auto-skip Intro / Outro / Recap / Commercial when skip_mode == "auto".
-            if s.screen == .Player && s.skip_mode == "auto" && !snap.is_paused() && s.video_uploaded {
+            // Auto-skip matching segments when skip_mode is "auto_intro" (excludes Recap/Preview) or "auto_all".
+            if s.screen == .Player && skip_mode_is_auto(s.skip_mode) && !snap.is_paused() && s.video_uploaded {
                 if s.now_playing.active_skip_segment() is .Some(seg) {
-                    if seg.start_ticks != s.now_playing.last_auto_skipped_start {
+                    if should_auto_skip(s.skip_mode, seg.kind) && seg.start_ticks != s.now_playing.last_auto_skipped_start {
                         s.now_playing.last_auto_skipped_start = seg.start_ticks
                         execute_skip_segment(mut s, pool, p, seg.kind, jellyfin.ticks_to_seconds(seg.end_ticks), true)
                         changed = true
@@ -2068,7 +2060,7 @@ pub fn main() -> u8 {
         } else {
             let cfg = jellyfin.load_config()
             let init_cache = if cfg.cache_secs >= 10u32 && cfg.cache_secs <= 600u32 { cfg.cache_secs } else { 45u32 }
-            let init_skip = if cfg.skip_mode == "auto" || cfg.skip_mode == "off" { cfg.skip_mode.clone() } else { "ask" }
+            let init_skip = normalize_skip_mode(cfg.skip_mode)
             let init_speed = if cfg.playback_speed >= 0.25 && cfg.playback_speed <= 4.0 { cfg.playback_speed } else { 1.0 }
             let init_w = if cfg.window_w >= 960u32 && cfg.window_w <= 7680u32 { cfg.window_w } else { 1280u32 }
             let init_h = if cfg.window_h >= 600u32 && cfg.window_h <= 4320u32 { cfg.window_h } else { 760u32 }

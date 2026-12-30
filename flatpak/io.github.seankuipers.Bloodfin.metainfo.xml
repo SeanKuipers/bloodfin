@@ -67,6 +67,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.12" date="2026-12-31">
+      <description>
+        <ul>
+          <li>Split auto-skip into separate modes: SKIP: ASK (manual button for all), SKIP: AUTO INTRO (auto-skips intros/outros while keeping recaps/previews as manual prompts), SKIP: AUTO ALL (auto-skips intro + recap + outro), and SKIP: OFF</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.11" date="2026-12-31">
       <description>
         <ul>

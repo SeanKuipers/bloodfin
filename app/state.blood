@@ -462,6 +462,56 @@ pub struct AppState {
     pub dirty: bool = true
 }
 
+pub fn normalize_skip_mode(raw: str) -> str {
+    if raw == "auto_intro" {
+        "auto_intro"
+    } else if raw == "auto_all" || raw == "auto" {
+        "auto_all"
+    } else if raw == "off" {
+        "off"
+    } else {
+        "ask"
+    }
+}
+
+pub fn next_skip_mode(mode: str) -> str {
+    if mode == "ask" {
+        "auto_intro"
+    } else if mode == "auto_intro" {
+        "auto_all"
+    } else if mode == "auto_all" || mode == "auto" {
+        "off"
+    } else {
+        "ask"
+    }
+}
+
+pub fn skip_mode_label(mode: str) -> str {
+    if mode == "auto_intro" {
+        "SKIP: AUTO INTRO"
+    } else if mode == "auto_all" || mode == "auto" {
+        "SKIP: AUTO ALL"
+    } else if mode == "off" {
+        "SKIP: OFF"
+    } else {
+        "SKIP: ASK"
+    }
+}
+
+pub fn skip_mode_is_auto(mode: str) -> bool {
+    mode == "auto_intro" || mode == "auto_all" || mode == "auto"
+}
+
+pub fn should_auto_skip(mode: str, kind: jellyfin.SegmentKind) -> bool {
+    if mode == "auto_all" || mode == "auto" {
+        true
+    } else if mode == "auto_intro" {
+        kind != .Recap && kind != .Preview
+    } else {
+        false
+    }
+}
+
 pub fn AppState.new_demo() -> AppState {
     let s = AppState {
         screen: .Home
