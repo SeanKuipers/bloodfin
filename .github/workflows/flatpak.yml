@@ -1,22 +1,10 @@
 name: Flatpak Release
 
 on:
-  push:
-    tags:
-      - 'v*'
-  pull_request:
-    paths:
-      - 'app/**'
-      - 'pkg/**'
-      - 'vendor/**'
-      - 'flatpak/**'
-      - 'workspace.blood'
-      - 'package.lock'
-      - '.github/workflows/flatpak.yml'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional GitHub release tag (e.g. v0.1.0) to publish bundles & GitHub Pages repo'
+        description: 'Optional GitHub release tag (e.g. v0.1.3) to publish bundles & GitHub Pages repo'
         required: false
         default: ''
 
@@ -67,6 +55,7 @@ jobs:
             elfutils \
             xz-utils \
             unzip \
+            libarchive-tools \
             appstream \
             appstream-compose \
             librsvg2-common \
