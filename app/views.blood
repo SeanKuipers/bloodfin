@@ -212,11 +212,11 @@ priv fn calc_portrait_grid(vp_w: f32) -> (u64, f32) {
 
 priv fn calc_landscape_grid(vp_w: f32) -> (u64, f32) {
     let usable = if vp_w > 480.0 { vp_w - 48.0 } else { 432.0 }
-    let raw = ((usable + 14.0) / 314.0).to_u64()
-    let cols = if raw < 1u64 { 1u64 } else if raw > 5u64 { 5u64 } else { raw }
+    let raw = ((usable + 14.0) / 280.0).to_u64()
+    let cols = if raw < 1u64 { 1u64 } else if raw > 6u64 { 6u64 } else { raw }
     let gap_total = (cols - 1u64).to_f32() * 14.0
     let w = (usable - gap_total) / cols.to_f32()
-    let card_w = if w < 248.0 { 248.0 } else if w > 344.0 { 344.0 } else { w }
+    let card_w = if w < 230.0 { 230.0 } else if w > 320.0 { 320.0 } else { w }
     (cols, card_w)
 }
 
@@ -593,19 +593,35 @@ priv fn draw_poster_card(
 }
 
 priv fn draw_landscape_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyfin.MediaItem], cols: u64, card_w: f32, source: ContextSource) {
-    let limit = if items.len() < cols { items.len() } else { cols }
-    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
-        for i in 0..limit {
-            draw_landscape_card(s, mut v, "lc_${i}", items[i], card_w, source)
+    let per_row = if cols == 0u64 { 1u64 } else { cols }
+    let num_rows = (items.len() + per_row - 1u64) / per_row
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        for r in 0..num_rows {
+            v.row("lr_${r}", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                for c_ix in 0..per_row {
+                    let idx = r * per_row + c_ix
+                    if idx < items.len() {
+                        draw_landscape_card(s, mut v, "lc_${idx}", items[idx], card_w, source)
+                    }
+                }
+            }
         }
     }
 }
 
 priv fn draw_poster_row(s: AppState, mut v: ui.View<Msg>, key: str, items: [jellyfin.MediaItem], cols: u64, card_w: f32) {
-    let limit = if items.len() < cols { items.len() } else { cols }
-    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
-        for i in 0..limit {
-            draw_poster_card(s, mut v, "pc_${i}", items[i], card_w)
+    let per_row = if cols == 0u64 { 1u64 } else { cols }
+    let num_rows = (items.len() + per_row - 1u64) / per_row
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        for r in 0..num_rows {
+            v.row("pr_${r}", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                for c_ix in 0..per_row {
+                    let idx = r * per_row + c_ix
+                    if idx < items.len() {
+                        draw_poster_card(s, mut v, "pc_${idx}", items[idx], card_w)
+                    }
+                }
+            }
         }
     }
 }
