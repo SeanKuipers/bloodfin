@@ -2,6 +2,8 @@ id: io.github.seankuipers.Bloodfin
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm21
 command: bloodfin
 
 finish-args:
@@ -24,6 +26,7 @@ cleanup:
 modules:
   - name: libass
     config-opts:
+      - --libdir=/app/lib
       - --disable-static
       - --enable-asm
       - --enable-harfbuzz
@@ -36,6 +39,7 @@ modules:
   - name: libplacebo
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dvulkan=disabled
       - -Dopengl=disabled
       - -Dd3d11=disabled
@@ -56,6 +60,7 @@ modules:
   - name: mpv
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dwerror=false
       - -Dcplayer=false
       - -Dlibmpv=true
@@ -120,20 +125,44 @@ modules:
 
   - name: bloodfin
     buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/llvm21/bin
     build-commands:
       - |
         set -eu
-        mkdir -p "$PWD/.flatpak-home" "$PWD/.flatpak-cache"
-        git -C "$PWD/blood-pkgs-repo" tag -f v0.0.26 HEAD
+        PKGS_DIR=/tmp/bloodfin-cache/blood/v1/pkgs
+        mkdir -p /tmp/bloodfin-home "$PKGS_DIR"
 
-        cat > "$PWD/.flatpak-home/.gitconfig" <<EOF
-        [url "file://$PWD/blood-pkgs-repo"]
-            insteadOf = https://github.com/anomalyco/blood.git
-        [protocol "file"]
-            allow = always
-        EOF
+        # Seed Blood's offline package cache from the Flatpak-fetched anomalyco/blood v0.0.26 checkout
+        cp -a "$PWD/blood-pkgs-repo/pkg/abi"    "$PKGS_DIR/b12dd6455b464e246e213db75138ecd6bb65ea6cef4c573bf8699bb48d87f1c7"
+        cp -a "$PWD/blood-pkgs-repo/pkg/color"  "$PKGS_DIR/484063e81d436a451d6068e93f7bda269d90cb1a928fab6ea83a7bfb465809d5"
+        cp -a "$PWD/blood-pkgs-repo/pkg/gpu"    "$PKGS_DIR/0e9491dc755e3c03694b36e9e23efb6e5827cb254b43209ad15883026c6bedd3"
+        cp -a "$PWD/blood-pkgs-repo/pkg/image"  "$PKGS_DIR/6761a7d96cb23baeb6328b6fc69d577be5712f369ebddf77a76d3f1429a50621"
+        cp -a "$PWD/blood-pkgs-repo/pkg/motion" "$PKGS_DIR/ae0fdf7f5fab0cb421a4cd6b2d77927ac693fe5537f883c328c778bf04c022db"
+        cp -a "$PWD/blood-pkgs-repo/pkg/verify" "$PKGS_DIR/d25cf4bb535f147a3b9029e4cf117ea87a2aa94edfaf9d0b1d82c877823243f1"
+        # Strip nested sub-packages (e.g. abi/export_tests) just like `blood pkg fetch` does when staging
+        find "$PKGS_DIR" -mindepth 3 -name package.blood -exec sh -c 'for p; do rm -rf "$(dirname "$p")"; done' _ {} +
 
-        cat > "$PWD/.flatpak-wgpu-clang" <<'EOF'
+        printf '%s\n%s\n' "d7d2c73ff89296b55a4be6d601bcd9264abc08e88070dfb0d7f7e767024294c3" "pkg/abi"    > "$PKGS_DIR/.ws-d7d2c73ff89296b55a4be6d601bcd9264abc08e88070dfb0d7f7e767024294c3"
+        printf '%s\n%s\n' "1e4c3c9b4e960868a60df67513832b8fa6321d176de00a3c2b21e87dfcc14724" "pkg/color"  > "$PKGS_DIR/.ws-1e4c3c9b4e960868a60df67513832b8fa6321d176de00a3c2b21e87dfcc14724"
+        printf '%s\n%s\n' "e3edc5e145a7eff11a192501a8ded30dedf01cea886679b4a972ce9e4c221629" "pkg/gpu"    > "$PKGS_DIR/.ws-e3edc5e145a7eff11a192501a8ded30dedf01cea886679b4a972ce9e4c221629"
+        printf '%s\n%s\n' "be3e058040b66202bda7e0235620cd89bd9bf85f08aa703dfc0123e7acccb26a" "pkg/image"  > "$PKGS_DIR/.ws-be3e058040b66202bda7e0235620cd89bd9bf85f08aa703dfc0123e7acccb26a"
+        printf '%s\n%s\n' "3607a5ce3bcfda4a77c5a9affc34853667dd9a43e9c04f35762c26fdaed8701f" "pkg/motion" > "$PKGS_DIR/.ws-3607a5ce3bcfda4a77c5a9affc34853667dd9a43e9c04f35762c26fdaed8701f"
+        printf '%s\n%s\n' "de5d623d5579a5aa6a0bc675843a45a92d44c1662a6b51d5846668b449edb976" "pkg/verify" > "$PKGS_DIR/.ws-de5d623d5579a5aa6a0bc675843a45a92d44c1662a6b51d5846668b449edb976"
+
+        for h in \
+          0d85899a9eb9fee254e933245c714a8e726f8b406d280151378edf14ad913829 \
+          5685874efeca45d18970faa381742275083f16a0b5442554a073e442093867e8 \
+          57964b9d553f94470984a1d551d04004787f80b20a3e6734569096e0bfb63f80 \
+          bc38778c150b525bd39235485e007037b5f7965dc68e85c89ebf26fe321cbaca \
+          f5906d4399661c6d29e10c5ad985959ab240ad30f5c704bf8173738ed4916a1e \
+          faf2dc7f9b350fac52f74ab000daeaaf8d55a5c4326c4432808b061fac8990f3; do
+          printf '%s' "$h" > "$PKGS_DIR/.git-$h"
+        done
+        printf '%s' "b626059db06cc72718f4d38b4834e68c821dea62585fa4cea943190d3cb5f660" \
+          > "$PKGS_DIR/.tag-b626059db06cc72718f4d38b4834e68c821dea62585fa4cea943190d3cb5f660"
+
+        cat > /tmp/bloodfin-wgpu-clang <<'EOF'
         #!/bin/sh
         is_probe=0
         has_input=0
@@ -149,14 +178,12 @@ modules:
         exec clang -DUI_LINUX_HAS_WGPU=1 \
           -I/app/include -L/app/lib -Wl,-rpath,/app/lib "$@"
         EOF
-        chmod +x "$PWD/.flatpak-wgpu-clang"
+        chmod +x /tmp/bloodfin-wgpu-clang
 
-        export HOME="$PWD/.flatpak-home"
-        export XDG_CACHE_HOME="$PWD/.flatpak-cache"
-        export GIT_CONFIG_GLOBAL="$PWD/.flatpak-home/.gitconfig"
-        export BLOOD_CC="$PWD/.flatpak-wgpu-clang"
+        export HOME=/tmp/bloodfin-home
+        export XDG_CACHE_HOME=/tmp/bloodfin-cache
+        export BLOOD_CC=/tmp/bloodfin-wgpu-clang
 
-        "$PWD/blood-toolchain/blood" pkg fetch
         "$PWD/blood-toolchain/blood" build bloodfin.main --release --offline -o bloodfin
 
         install -Dm755 bloodfin /app/bin/bloodfin

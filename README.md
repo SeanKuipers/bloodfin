@@ -48,7 +48,7 @@ To build the Flatpak bundle locally from source:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+flatpak install --user flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.llvm21//25.08
 flatpak-builder --user --force-clean --repo=repo build-dir flatpak/io.github.seankuipers.Bloodfin.yml
 flatpak build-bundle repo bloodfin-$(uname -m).flatpak io.github.seankuipers.Bloodfin \
   --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
