@@ -9,6 +9,10 @@ priv struct TestHarness {
     pub scrub_moves: u64 = 0
     pub scrub_ends: u64 = 0
     pub opened_item_id: str = ""
+    pub direct_play_id: str = ""
+    pub direct_play_resume: u64 = 0
+    pub picked_sub_stream: i64 = -1
+    pub went_back: u64 = 0
     pub opened_ctx: u64 = 0
 }
 
@@ -49,6 +53,18 @@ priv fn harness_on(mut h: TestHarness, move msg: Msg, move cmds: ui.Cmds<Msg>) -
         }
         .OpenItem { item_id, .. } => {
             h.opened_item_id = item_id
+        }
+        .PlayItemDirect { item_id, resume_ticks, .. } => {
+            h.direct_play_id = item_id
+            h.direct_play_resume = resume_ticks
+        }
+        .PlayerPickSub { stream_index } => {
+            h.picked_sub_stream = stream_index
+            h.app.now_playing.active_sub_stream = stream_index
+            h.app.player_popover = .None
+        }
+        .GoBack => {
+            h.went_back += 1
         }
         .OpenContextMenu { item, source, x, y } => {
             h.opened_ctx += 1
@@ -142,17 +158,18 @@ test "clicking video directly while HUD is hidden still pauses and wakes HUD" {
     assert h.app.hud_visible
 }
 
-test "right-clicking a Home card opens context menu while left-click still opens details" {
+test "clicking Continue Watching resumes directly while right-click still opens context menu" {
     let h = TestHarness { app: AppState.new_demo() }
     let w = ui.Scene.open<Msg>(256u64, 1280.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
 
-    // Left-click on first Continue Watching card (x=140, y=220) opens item details.
+    // Left-click on first Continue Watching card (x=140, y=220) resumes playback directly.
     w.input_with(mut h, ui.Input.Down { x: 140.0, y: 220.0 }, harness_draw, harness_on)
     w.input_with(mut h, ui.Input.Up { x: 140.0, y: 220.0 }, harness_draw, harness_on)
     let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
-    assert h.opened_item_id == "m1"
+    assert h.direct_play_id == "m1"
+    assert h.direct_play_resume > 0u64
     assert h.opened_ctx == 0
 
     // Right-click on first Next Up card (x=140, y=580) opens the floating context menu.
@@ -162,6 +179,38 @@ test "right-clicking a Home card opens context menu while left-click still opens
     let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
     assert h.opened_ctx == 1
     assert h.app.context_menu.is_some()
+}
+
+test "Alt+Left (mouse Back button) triggers GoBack and subtitle popover click selects track" {
+    let h = new_player_harness(true)
+    h.app.player_popover = .Subtitles
+    h.app.now_playing.sub_tracks.push(TrackChoice {
+        stream_index: 3
+        mpv_id: 1
+        label: "ENG // SRT"
+        short_label: "ENG"
+        language: "ENG"
+    })
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+
+    // Press Alt+Left (mapped from Wayland BTN_SIDE / X11 button 8) -> GoBack.
+    w.input_with(mut h, ui.Input.Key { key: .Left, mods: ui.Mods { opt: true } }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.went_back == 1
+
+    // Click the first subtitle item button inside the open subtitle popover.
+    let sub_btn_id = ui.key("app_stack").child("root").child("player_root").child("p_hud")
+        .child("p_mid_click").child("p_overlay_row").child("p_pop").child("pop_list")
+        .child("pop_col").child("ps_0")
+    let .Some(rect) = w.rect_of(sub_btn_id) else { assert false }
+    let bx = rect.x + rect.w * 0.5
+    let by = rect.y + rect.h * 0.5
+    w.input_with(mut h, ui.Input.Down { x: bx, y: by }, harness_draw, harness_on)
+    w.input_with(mut h, ui.Input.Up { x: bx, y: by }, harness_draw, harness_on)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, harness_draw)
+    assert h.picked_sub_stream == 3
 }
 
 test "connect password field masks rendered text by default and reveals when toggled" {

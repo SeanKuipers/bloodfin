@@ -64,7 +64,9 @@ priv fn short_stream_badge(st: jellyfin.MediaStream) -> str {
 
 priv fn build_track_choices(
     s: AppState,
+    item_id: str,
     source: jellyfin.MediaSource,
+    is_transcoding: bool,
 ) -> (Vec<TrackChoice>, Vec<TrackChoice>) {
     let audio_tracks: Vec<TrackChoice> = []
     let sub_tracks: Vec<TrackChoice> = []
@@ -84,9 +86,10 @@ priv fn build_track_choices(
                 external_url: ""
             })
         } else if st.kind == .Subtitle {
-            let ext_url = if st.is_external {
+            let use_external = st.is_external || st.delivery_method == "External" || is_transcoding
+            let ext_url = if use_external {
                 if s.session is .Some(sess) {
-                    jellyfin.resolve_external_subtitle_url(sess, st) ?? ""
+                    jellyfin.resolve_external_subtitle_url(sess, item_id, source.id, st, is_transcoding) ?? ""
                 } else {
                     ""
                 }
@@ -99,13 +102,14 @@ priv fn build_track_choices(
                 sub_ord += 1
                 sub_ord
             }
+            let is_ext_final = use_external && !ext_url.is_empty()
             sub_tracks.push(TrackChoice {
                 stream_index: st.index
                 mpv_id
                 label: st.short_label()
                 short_label: short_stream_badge(st)
                 language: st.language.clone()
-                is_external: st.is_external
+                is_external: is_ext_final
                 external_url: ext_url
             })
         }
@@ -251,6 +255,7 @@ priv fn open_item_detail(
     if s.screen != .Detail {
         s.prev_screen = s.screen
     }
+    s.forward_screen = .None
     s.screen = .Detail
     s.detail_item = .None
     s.detail_sources = []
@@ -423,8 +428,8 @@ priv fn launch_playback(
     explicit_sub: i64,
 ) needs { jellyfin.CurlSys, player.MpvSys } {
     let .Some(sess) = s.session else { return }
-    let (stream_url, _) = jellyfin.resolve_stream_url(sess, item_id, source)
-    let (audio_tracks, sub_tracks) = build_track_choices(s, source)
+    let (stream_url, is_transcoding) = jellyfin.resolve_stream_url(sess, item_id, source)
+    let (audio_tracks, sub_tracks) = build_track_choices(s, item_id, source, is_transcoding)
     let (chosen_audio, chosen_sub) = pick_initial_tracks(s, source, explicit_audio, explicit_sub)
 
     let mpv_aid = -1i64
@@ -896,6 +901,17 @@ priv fn handle_msg(
         }
         .SelectTab { tab } => {
             s.error_line = ""
+            let next_screen = match tab {
+                .Home => Screen.Home
+                .Movies => Screen.Movies
+                .Shows => Screen.Shows
+                .Libraries => Screen.Libraries
+                .Search => Screen.Search
+            }
+            if s.screen != next_screen && s.screen != .Connect && s.screen != .Player {
+                s.prev_screen = s.screen
+                s.forward_screen = .None
+            }
             match tab {
                 .Home => {
                     s.screen = .Home
@@ -931,8 +947,49 @@ priv fn handle_msg(
             }
         }
         .GoBack => {
-            s.screen = s.prev_screen
-            s.needs_poster_scan = true
+            if s.context_menu.is_some() {
+                s.context_menu = .None
+            } else if s.screen == .Player {
+                if s.player_popover != .None {
+                    s.player_popover = .None
+                } else {
+                    s.scrub_hover_ratio = .None
+                    s.scrub_dragging = false
+                    s.forward_screen = .Some(.Player)
+                    s.screen = if s.player_return_screen == .Player || s.player_return_screen == .Connect {
+                        .Home
+                    } else {
+                        s.player_return_screen
+                    }
+                    s.needs_poster_scan = true
+                }
+            } else if s.screen != .Connect && s.screen != s.prev_screen {
+                s.forward_screen = .Some(s.screen)
+                s.screen = s.prev_screen
+                s.needs_poster_scan = true
+            }
+        }
+        .GoForward => {
+            if s.context_menu.is_some() {
+                s.context_menu = .None
+            } else if s.forward_screen is .Some(next_scr) && s.screen != .Connect {
+                if next_scr == .Player {
+                    s.forward_screen = .None
+                    if s.now_playing.snapshot.is_active() {
+                        if s.screen != .Player {
+                            s.player_return_screen = s.screen
+                        }
+                        s.screen = .Player
+                        s.hud_visible = true
+                        s.hud_last_active_ns = std.perf.now_ns()
+                    }
+                } else {
+                    s.prev_screen = s.screen
+                    s.screen = next_scr
+                    s.forward_screen = .None
+                    s.needs_poster_scan = true
+                }
+            }
         }
         .RefreshHome => {
             if !s.demo_mode {
@@ -1052,6 +1109,10 @@ priv fn handle_msg(
             }
         }
         .OpenPerson { person_id, name } => {
+            if s.screen != .Search && s.screen != .Connect && s.screen != .Player {
+                s.prev_screen = s.screen
+                s.forward_screen = .None
+            }
             s.screen = .Search
             s.search_query = name.clone()
             s.search_heading = "CREDITS // ${name}"
@@ -1350,23 +1411,35 @@ priv fn handle_msg(
             }
         }
         .PlayerFullscreen => {
-            s.hud_visible = true
+            s.is_fullscreen = !s.is_fullscreen
             s.hud_last_active_ns = std.perf.now_ns()
-            s.hud_needs_wake = false
             s.scrub_dragging = false
             s.scrub_hover_ratio = .None
             s.player_popover = .None
+            if s.is_fullscreen && !s.now_playing.snapshot.is_paused() && s.video_uploaded {
+                s.hud_visible = false
+                s.hud_needs_wake = true
+            } else {
+                s.hud_visible = true
+                s.hud_needs_wake = false
+            }
             cmds.fullscreen()
         }
         .PlayerDoubleClick => {
             // Undo the first click's pause toggle and toggle fullscreen cleanly.
             p.toggle_pause()
-            s.hud_visible = true
+            s.is_fullscreen = !s.is_fullscreen
             s.hud_last_active_ns = std.perf.now_ns()
-            s.hud_needs_wake = false
             s.scrub_dragging = false
             s.scrub_hover_ratio = .None
             s.player_popover = .None
+            if s.is_fullscreen && s.video_uploaded {
+                s.hud_visible = false
+                s.hud_needs_wake = true
+            } else {
+                s.hud_visible = true
+                s.hud_needs_wake = false
+            }
             cmds.fullscreen()
         }
         .PlayerTogglePause => {
@@ -1667,15 +1740,16 @@ priv fn poll_background(
             }
             s.now_playing.snapshot = snap
 
-            // Auto-hide player HUD after 3 seconds of cursor inactivity during active playback.
-            // Re-arm the wake throttle after 0.5s so moving the mouse keeps the HUD alive without 120Hz rebuilds.
+            // Auto-hide player HUD quickly when fullscreen (1.0s) and after 2.0s when windowed.
             if s.screen == .Player && s.hud_visible && !snap.is_paused() && s.video_uploaded && s.player_popover == .None && !s.scrub_dragging {
                 let idle_ns = now - s.hud_last_active_ns
-                if idle_ns >= 3_000_000_000u64 {
+                let hide_after_ns = if s.is_fullscreen { 1_000_000_000u64 } else { 2_000_000_000u64 }
+                let rearm_after_ns = if s.is_fullscreen { 250_000_000u64 } else { 400_000_000u64 }
+                if idle_ns >= hide_after_ns {
                     s.hud_visible = false
                     s.hud_needs_wake = true
                     changed = true
-                } else if idle_ns >= 500_000_000u64 && !s.hud_needs_wake {
+                } else if idle_ns >= rearm_after_ns && !s.hud_needs_wake {
                     s.hud_needs_wake = true
                     changed = true
                 }

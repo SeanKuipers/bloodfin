@@ -393,13 +393,42 @@ pub fn resolve_stream_url(s: Session, item_id: str, source: MediaSource) -> (str
     }
 }
 
-pub fn resolve_external_subtitle_url(s: Session, stream: MediaStream) -> Option<str> {
-    if !stream.is_external || stream.delivery_url.is_empty() {
+priv fn append_api_key_if_missing(url: str, access_token: str) -> str {
+    if access_token.is_empty() || url.contains("api_key=") || url.contains("ApiKey=") {
+        return url.clone()
+    }
+    let sep = if url.contains("?") { "&" } else { "?" }
+    "${url}${sep}api_key=${url_encode(access_token)}"
+}
+
+priv fn subtitle_stream_ext(codec: str) -> str {
+    match codec {
+        "ASS" | "SSA" => "ass"
+        "VTT" | "WEBVTT" => "vtt"
+        _ => "srt"
+    }
+}
+
+pub fn resolve_external_subtitle_url(
+    s: Session,
+    item_id: str,
+    source_id: str,
+    stream: MediaStream,
+    allow_fallback: bool,
+) -> Option<str> {
+    if !stream.delivery_url.is_empty() {
+        let base = if stream.delivery_url.starts_with("http://") || stream.delivery_url.starts_with("https://") {
+            stream.delivery_url.clone()
+        } else {
+            "${s.server_url}${stream.delivery_url}"
+        }
+        return .Some(append_api_key_if_missing(base, s.access_token))
+    }
+    let want_ext = stream.is_external || stream.delivery_method == "External" || allow_fallback
+    if !want_ext || item_id.is_empty() || source_id.is_empty() || stream.index < 0 {
         return .None
     }
-    if stream.delivery_url.starts_with("http://") || stream.delivery_url.starts_with("https://") {
-        .Some(stream.delivery_url.clone())
-    } else {
-        .Some("${s.server_url}${stream.delivery_url}")
-    }
+    let ext = subtitle_stream_ext(stream.codec)
+    let url = "${s.server_url}/Videos/${url_encode(item_id)}/${url_encode(source_id)}/Subtitles/${stream.index}/0/Stream.${ext}?api_key=${url_encode(s.access_token)}"
+    .Some(url)
 }

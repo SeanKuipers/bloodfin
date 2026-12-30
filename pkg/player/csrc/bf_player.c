@@ -64,6 +64,9 @@ typedef struct {
     double video_aspect;
     int64_t aid;
     int64_t sid;
+    bool file_loaded;
+    char *pending_ext_sub;
+    int64_t pending_sid;
 } BfPlayer;
 
 typedef struct {
@@ -236,6 +239,10 @@ static void stop_mpv(BfPlayer *p) {
     p->speed = 1.0;
     p->sub_delay = 0.0;
     p->video_aspect = 0.0;
+    p->file_loaded = false;
+    p->pending_sid = -1;
+    free(p->pending_ext_sub);
+    p->pending_ext_sub = NULL;
     // Return freed libmpv/FFmpeg heap arenas immediately to the OS kernel.
     malloc_trim(0);
 }
@@ -315,6 +322,10 @@ int32_t bf_player_play(
     p->video_aspect = 0.0;
     p->aid = aid;
     p->sid = sid;
+    p->file_loaded = false;
+    p->pending_sid = -1;
+    free(p->pending_ext_sub);
+    p->pending_ext_sub = (ext_sub && ext_sub_len > 0) ? dup_str(ext_sub, ext_sub_len) : NULL;
 
     mpv_handle *m = mpv_create();
     if (!m) {
@@ -331,6 +342,12 @@ int32_t bf_player_play(
     mpv_set_option_string(m, "keep-open", "no");
     mpv_set_option_string(m, "ytdl", "no");
     mpv_set_option_string(m, "sub-auto", "no");
+    mpv_set_option_string(m, "sub-visibility", "yes");
+    mpv_set_option_string(m, "sub-ass", "yes");
+    mpv_set_option_string(m, "embeddedfonts", "yes");
+    mpv_set_option_string(m, "sub-font-provider", "fontconfig");
+    mpv_set_option_string(m, "sub-font", "sans-serif");
+    mpv_set_option_string(m, "sub-use-margins", "no");
     mpv_set_option_string(m, "sws-scaler", "fast-bilinear");
     mpv_set_option_string(m, "sws-fast", "yes");
     mpv_set_option_string(m, "vd-lavc-threads", "4");
@@ -367,12 +384,16 @@ int32_t bf_player_play(
         snprintf(aid_buf, sizeof(aid_buf), "%lld", (long long)aid);
         mpv_set_option_string(m, "aid", aid_buf);
     }
-    if (sid == 0) {
+    if (p->pending_ext_sub != NULL) {
+        // Defer external sub attachment until MPV_EVENT_FILE_LOADED so mpv never drops sub-add.
+        mpv_set_option_string(m, "sid", "no");
+    } else if (sid == 0) {
         mpv_set_option_string(m, "sid", "no");
     } else if (sid > 0) {
         char sid_buf[32];
         snprintf(sid_buf, sizeof(sid_buf), "%lld", (long long)sid);
         mpv_set_option_string(m, "sid", sid_buf);
+        p->pending_sid = sid;
     }
 
     int rc = mpv_initialize(m);
@@ -424,15 +445,6 @@ int32_t bf_player_play(
     if (rc < 0) {
         stop_mpv(p);
         return rc;
-    }
-
-    if (ext_sub && ext_sub_len > 0) {
-        char *sub_s = dup_str(ext_sub, ext_sub_len);
-        if (sub_s) {
-            const char *sub_cmd[] = { "sub-add", sub_s, "select", NULL };
-            mpv_command_async(m, 0, sub_cmd);
-            free(sub_s);
-        }
     }
 
     p->active = true;
@@ -510,6 +522,21 @@ void bf_player_poll(uint64_t handle, BfPlayerSnapshot *out) {
                 }
                 stop_mpv(p);
                 break;
+            } else if (ev->event_id == MPV_EVENT_FILE_LOADED) {
+                p->file_loaded = true;
+                if (p->pending_ext_sub) {
+                    const char *sub_cmd[] = { "sub-add", p->pending_ext_sub, "select", NULL };
+                    mpv_command_async(p->mpv, 0, sub_cmd);
+                    mpv_set_property_string(p->mpv, "sub-visibility", "yes");
+                    free(p->pending_ext_sub);
+                    p->pending_ext_sub = NULL;
+                } else if (p->pending_sid > 0) {
+                    char buf[32];
+                    snprintf(buf, sizeof(buf), "%lld", (long long)p->pending_sid);
+                    mpv_set_property_string(p->mpv, "sid", buf);
+                    mpv_set_property_string(p->mpv, "sub-visibility", "yes");
+                    p->pending_sid = -1;
+                }
             } else if (ev->event_id == MPV_EVENT_PROPERTY_CHANGE) {
                 mpv_event_property *prop = (mpv_event_property *)ev->data;
                 if (!prop) continue;
@@ -709,14 +736,25 @@ void bf_player_set_aid(uint64_t handle, int64_t aid) {
 void bf_player_set_sid(uint64_t handle, int64_t sid) {
     BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
     if (!p || !p->mpv) return;
+    free(p->pending_ext_sub);
+    p->pending_ext_sub = NULL;
     if (sid <= 0) {
+        p->pending_sid = -1;
         mpv_set_property_string(p->mpv, "sid", "no");
         p->sid = 0;
     } else {
         char buf[32];
         snprintf(buf, sizeof(buf), "%lld", (long long)sid);
+        if (!p->file_loaded) {
+            p->pending_sid = sid;
+        }
         mpv_set_property_string(p->mpv, "sid", buf);
+        mpv_set_property_string(p->mpv, "sub-visibility", "yes");
     }
+    pthread_mutex_lock(&p->mu);
+    p->frame_pending = true;
+    pthread_cond_signal(&p->cv);
+    pthread_mutex_unlock(&p->mu);
 }
 
 void bf_player_add_sub(uint64_t handle, const uint8_t *url, size_t url_len) {
@@ -724,9 +762,20 @@ void bf_player_add_sub(uint64_t handle, const uint8_t *url, size_t url_len) {
     if (!p || !p->mpv || !url || url_len == 0) return;
     char *sub_s = dup_str(url, url_len);
     if (!sub_s) return;
+    p->pending_sid = -1;
+    if (!p->file_loaded) {
+        free(p->pending_ext_sub);
+        p->pending_ext_sub = sub_s;
+        return;
+    }
     const char *cmd[] = { "sub-add", sub_s, "select", NULL };
     mpv_command_async(p->mpv, 0, cmd);
+    mpv_set_property_string(p->mpv, "sub-visibility", "yes");
     free(sub_s);
+    pthread_mutex_lock(&p->mu);
+    p->frame_pending = true;
+    pthread_cond_signal(&p->cv);
+    pthread_mutex_unlock(&p->mu);
 }
 
 void bf_player_set_speed(uint64_t handle, double speed) {

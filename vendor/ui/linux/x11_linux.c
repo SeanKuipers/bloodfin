@@ -1583,6 +1583,12 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                                                   .b = clamp_fp16(bp->event_y / es), .t_ns = ts });
                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
                                                   .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = ts });
+                } else if (type == XCB_BUTTON_PRESS && bp->detail == 8) {
+                    ui_linux_push(s, (HostEvent){ .kind = EV_KEY, .mods = x11_pointer_mods(s, bp->state) | MOD_ALT,
+                                                  .a = UI_KEY_LEFT, .t_ns = mono_ns() });
+                } else if (type == XCB_BUTTON_PRESS && bp->detail == 9) {
+                    ui_linux_push(s, (HostEvent){ .kind = EV_KEY, .mods = x11_pointer_mods(s, bp->state) | MOD_ALT,
+                                                  .a = UI_KEY_RIGHT, .t_ns = mono_ns() });
                 }
             }
         } else if (type == XCB_SELECTION_CLEAR) {

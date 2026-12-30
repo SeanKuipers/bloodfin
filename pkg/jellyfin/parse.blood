@@ -91,6 +91,7 @@ priv fn parse_stream(c: std.json.Cursor) -> MediaStream {
         is_default: opt_bool_safe(c, "IsDefault")
         is_forced: opt_bool_safe(c, "IsForced")
         is_external: opt_bool_safe(c, "IsExternal")
+        delivery_method: opt_str_safe(c, "DeliveryMethod")
         delivery_url: opt_str_safe(c, "DeliveryUrl")
     }
 }

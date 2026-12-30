@@ -3,6 +3,8 @@ namespace bloodfin
 pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
     let st_root = v.style(style_root())
     v.stack("app_stack", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
+        v.key(.Left, ui.Mods { opt: true }, .GoBack)
+        v.key(.Right, ui.Mods { opt: true }, .GoForward)
         v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.screen == .Connect {
                 draw_connect(s, mut v)
@@ -399,9 +401,27 @@ priv fn draw_landscape_card(
     let img_opt = s.posters.lookup_ref(item.landscape_image())
     let ratio = jellyfin.progress_ratio(item.playback_position_ticks, item.runtime_ticks)
     let open_id = item.id.clone()
+    let direct_play = item.kind == .Episode || (source == .Resume && item.kind == .Movie)
+    let ep_code_click = jellyfin.format_episode_code(item.parent_index, item.index_number)
+    let play_title = if item.kind == .Episode && !ep_code_click.is_empty() {
+        "${ep_code_click} ${item.name}"
+    } else {
+        item.name.clone()
+    }
 
     v.col(key, ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: 7.0, style: st_card }) { mut v =>
-        v.on_click(.OpenItem { item_id: open_id, kind: item.kind })
+        if direct_play {
+            v.on_click(.PlayItemDirect {
+                item_id: open_id
+                title: play_title
+                resume_ticks: item.playback_position_ticks
+                is_episode: item.kind == .Episode
+                series_id: item.series_id.clone()
+                season_id: item.season_id.clone()
+            })
+        } else {
+            v.on_click(.OpenItem { item_id: open_id, kind: item.kind })
+        }
 
         if img_opt is .Some(img_id) {
             v.image_styled("img", ui.Size { w: img_w, h: img_h }, img_id, st_img)
@@ -490,9 +510,27 @@ priv fn draw_poster_card(
     let img_opt = s.posters.lookup_ref(item.portrait_image())
     let ratio = jellyfin.progress_ratio(item.playback_position_ticks, item.runtime_ticks)
     let open_id = item.id.clone()
+    let direct_play = item.kind == .Episode
+    let ep_code_click = jellyfin.format_episode_code(item.parent_index, item.index_number)
+    let play_title = if item.kind == .Episode && !ep_code_click.is_empty() {
+        "${ep_code_click} ${item.name}"
+    } else {
+        item.name.clone()
+    }
 
     v.col(key, ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: 7.0, style: st_card }) { mut v =>
-        v.on_click(.OpenItem { item_id: open_id, kind: item.kind })
+        if direct_play {
+            v.on_click(.PlayItemDirect {
+                item_id: open_id
+                title: play_title
+                resume_ticks: item.playback_position_ticks
+                is_episode: item.kind == .Episode
+                series_id: item.series_id.clone()
+                season_id: item.season_id.clone()
+            })
+        } else {
+            v.on_click(.OpenItem { item_id: open_id, kind: item.kind })
+        }
 
         if img_opt is .Some(img_id) {
             v.image_styled("img", ui.Size { w: poster_w, h: poster_h }, img_id, st_img)
@@ -1143,6 +1181,14 @@ priv fn draw_episode_row(s: AppState, mut v: ui.View<Msg>, key: str, ep: jellyfi
     let thumb_opt = s.posters.lookup_ref(ep.landscape_image())
 
     v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 14.0, style: st_row }) { mut v =>
+        v.on_click(.PlayItemDirect {
+            item_id: ep.id.clone()
+            title: if ep_code.is_empty() { ep.name.clone() } else { "${ep_code} ${ep.name}" }
+            resume_ticks: ep.playback_position_ticks
+            is_episode: true
+            series_id: ep.series_id.clone()
+            season_id: ep.season_id.clone()
+        })
         v.col("thumb_box", ui.Box { w: .Fixed { pt: 168.0 }, h: .Hug, gap: 4.0 }) { mut v =>
             if thumb_opt is .Some(img_id) {
                 v.image_styled("thumb", ui.Size { w: 168.0, h: 95.0 }, img_id, st_img)
@@ -1426,7 +1472,7 @@ priv fn draw_player_screen(s: AppState, mut v: ui.View<Msg>) {
                         if np.next_episode is .Some(_) {
                             v.button_styled("p_next_ep", "NEXT EP ->", st_crimson, .PlayerPlayNextEpisode)
                         }
-                        v.button_styled("p_fs", "FULLSCREEN", st_ghost, .PlayerFullscreen)
+                        v.button_styled("p_fs", if s.is_fullscreen { "WINDOWED" } else { "FULLSCREEN" }, st_ghost, .PlayerFullscreen)
                         v.button_styled("p_stop", "STOP", st_ghost, .PlayerStop)
                     }
                 }

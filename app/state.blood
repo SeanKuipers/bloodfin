@@ -233,6 +233,7 @@ pub enum Msg {
     // Navigation & global preferences
     SelectTab { tab: Tab }
     GoBack
+    GoForward
     RefreshHome
     ToggleVideoQuality
 
@@ -325,6 +326,7 @@ pub enum Msg {
 pub struct AppState {
     pub screen: Screen = .Connect
     pub prev_screen: Screen = .Home
+    pub forward_screen: Option<Screen> = .None
     pub demo_mode: bool = false
 
     // Connection / Login form
@@ -413,6 +415,7 @@ pub struct AppState {
     pub video_frame_seq: u64 = 0
     pub needs_clear_video: bool = false
     pub hud_visible: bool = true
+    pub is_fullscreen: bool = false
     pub hud_last_active_ns: u64 = 0
     pub hud_needs_wake: bool = false
     pub player_popover: PlayerPopover = .None

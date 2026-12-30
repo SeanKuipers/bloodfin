@@ -135,6 +135,7 @@ pub struct MediaStream {
     pub is_default: bool = false
     pub is_forced: bool = false
     pub is_external: bool = false
+    pub delivery_method: str = ""
     pub delivery_url: str = ""
 }
 
