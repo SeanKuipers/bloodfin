@@ -158,14 +158,14 @@
         <a class="btn" href="https://github.com/SeanKuipers/bloodfin/releases/latest">GitHub Releases</a>
       </div>
       <p>Works on both <code>aarch64</code> (Steam Frame / SteamOS) and <code>x86_64</code> desktops — Flatpak picks your architecture automatically and fetches the Freedesktop 25.08 runtime from Flathub:</p>
-      <pre>flatpak install --user https://seankuipers.github.io/bloodfin/bloodfin.flatpakref
+      <pre>flatpak install --user https://raw.githubusercontent.com/SeanKuipers/bloodfin/gh-pages/bloodfin.flatpakref
 flatpak run io.github.seankuipers.Bloodfin</pre>
     </section>
 
     <section class="card">
       <h2 class="section-title">Manual Remote Setup &amp; Updates</h2>
       <p>Or add the signed repository explicitly and update anytime with <code>flatpak update</code>:</p>
-      <pre>flatpak remote-add --user --if-not-exists bloodfin https://seankuipers.github.io/bloodfin/bloodfin.flatpakrepo
+      <pre>flatpak remote-add --user --if-not-exists bloodfin https://raw.githubusercontent.com/SeanKuipers/bloodfin/gh-pages/bloodfin.flatpakrepo
 flatpak install --user bloodfin io.github.seankuipers.Bloodfin
 flatpak update --user io.github.seankuipers.Bloodfin</pre>
     </section>

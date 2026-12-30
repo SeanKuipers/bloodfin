@@ -31,21 +31,29 @@ bloodfin/
 
 ## Install (Flatpak)
 
-Install Bloodfin directly from the signed [Bloodfin Flatpak Repository](https://seankuipers.github.io/bloodfin/) (works on both **Steam Frame / ARM64** and **Linux x86_64**, with automatic updates via `flatpak update`):
+Install Bloodfin directly from the signed Bloodfin Flatpak repository (works on both **Steam Frame / ARM64** and **Linux x86_64**, with automatic updates via `flatpak update`):
 
 ```sh
-flatpak install --user https://seankuipers.github.io/bloodfin/bloodfin.flatpakref
+flatpak install --user https://raw.githubusercontent.com/SeanKuipers/bloodfin/gh-pages/bloodfin.flatpakref
 flatpak run io.github.seankuipers.Bloodfin
 ```
 
 Or add the repository explicitly:
 
 ```sh
-flatpak remote-add --user --if-not-exists bloodfin https://seankuipers.github.io/bloodfin/bloodfin.flatpakrepo
+flatpak remote-add --user --if-not-exists bloodfin https://raw.githubusercontent.com/SeanKuipers/bloodfin/gh-pages/bloodfin.flatpakrepo
 flatpak install --user bloodfin io.github.seankuipers.Bloodfin
 ```
 
-Single-file `.flatpak` bundles for offline installs are also attached to each [GitHub Release](https://github.com/SeanKuipers/bloodfin/releases).
+Single-file `.flatpak` bundles (`aarch64` for Steam Frame and `x86_64` for Linux desktops) are also attached to each [GitHub Release](https://github.com/SeanKuipers/bloodfin/releases):
+
+```sh
+# Steam Frame / Linux ARM64 (aarch64)
+flatpak install --user bloodfin-v0.1.0-aarch64.flatpak
+
+# Linux Desktop (x86_64)
+flatpak install --user bloodfin-v0.1.0-x86_64.flatpak
+```
 
 To build the Flatpak bundle locally from source:
 
