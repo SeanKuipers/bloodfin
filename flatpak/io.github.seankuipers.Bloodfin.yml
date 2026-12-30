@@ -1,0 +1,196 @@
+id: io.github.seankuipers.Bloodfin
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: bloodfin
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0:ro
+  - --device=all
+  - --env=LC_NUMERIC=C
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - '*.la'
+  - '*.a'
+
+modules:
+  - name: libass
+    config-opts:
+      - --disable-static
+      - --enable-asm
+      - --enable-harfbuzz
+      - --enable-fontconfig
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Dvulkan=disabled
+      - -Dopengl=disabled
+      - -Dd3d11=disabled
+      - -Dshaderc=disabled
+      - -Dglslang=disabled
+      - -Dlcms=disabled
+      - -Dlibdovi=disabled
+      - -Ddemos=false
+      - -Dtests=false
+      - -Dbench=false
+      - -Dfuzz=false
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dwerror=false
+      - -Dcplayer=false
+      - -Dlibmpv=true
+      - -Dbuild-date=false
+      - -Ddrm=disabled
+      - -Dvaapi=disabled
+      - -Dvdpau=disabled
+      - -Degl=disabled
+      - -Dgl=disabled
+      - -Dplain-gl=disabled
+      - -Dvulkan=disabled
+      - -Dwayland=disabled
+      - -Dx11=disabled
+      - -Ddmabuf-wayland=disabled
+      - -Dx11-clipboard=disabled
+      - -Dpipewire=enabled
+      - -Dpulse=enabled
+      - -Dalsa=disabled
+      - -Djack=disabled
+      - -Dopenal=disabled
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dcdda=disabled
+      - -Ddvbin=disabled
+      - -Ddvdnav=disabled
+      - -Dlibbluray=disabled
+      - -Dlibarchive=disabled
+      - -Drubberband=disabled
+      - -Duchardet=disabled
+      - -Dvapoursynth=disabled
+      - -Dzimg=disabled
+      - -Dlcms2=disabled
+      - -Dsixel=disabled
+      - -Dmanpage-build=disabled
+      - -Dhtml-build=disabled
+      - -Dpdf-build=disabled
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.42.0
+        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+
+  - name: wgpu-native
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 include/webgpu/webgpu.h /app/include/webgpu/webgpu.h
+      - install -Dm644 include/webgpu/wgpu.h /app/include/webgpu/wgpu.h
+      - install -Dm755 lib/libwgpu_native.so /app/lib/libwgpu_native.so
+    sources:
+      - type: archive
+        only-arches:
+          - x86_64
+        strip-components: 0
+        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+        sha256: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+      - type: archive
+        only-arches:
+          - aarch64
+        strip-components: 0
+        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-aarch64-release.zip
+        sha256: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
+
+  - name: bloodfin
+    buildsystem: simple
+    build-commands:
+      - |
+        set -eu
+        mkdir -p "$PWD/.flatpak-home" "$PWD/.flatpak-cache"
+        git -C "$PWD/blood-pkgs-repo" tag -f v0.0.26 HEAD
+
+        cat > "$PWD/.flatpak-home/.gitconfig" <<EOF
+        [url "file://$PWD/blood-pkgs-repo"]
+            insteadOf = https://github.com/anomalyco/blood.git
+        [protocol "file"]
+            allow = always
+        EOF
+
+        cat > "$PWD/.flatpak-wgpu-clang" <<'EOF'
+        #!/bin/sh
+        is_probe=0
+        has_input=0
+        for arg in "$@"; do
+          case "$arg" in
+            -v|--version) is_probe=1 ;;
+            -c|-E|-S|-fsyntax-only|-###|*.c|*.o|*.ll|*.bc|*.s|*.a) has_input=1 ;;
+          esac
+        done
+        if [ "$is_probe" = 1 ] && [ "$has_input" = 0 ]; then
+          exec clang "$@"
+        fi
+        exec clang -DUI_LINUX_HAS_WGPU=1 \
+          -I/app/include -L/app/lib -Wl,-rpath,/app/lib "$@"
+        EOF
+        chmod +x "$PWD/.flatpak-wgpu-clang"
+
+        export HOME="$PWD/.flatpak-home"
+        export XDG_CACHE_HOME="$PWD/.flatpak-cache"
+        export GIT_CONFIG_GLOBAL="$PWD/.flatpak-home/.gitconfig"
+        export BLOOD_CC="$PWD/.flatpak-wgpu-clang"
+
+        "$PWD/blood-toolchain/blood" pkg fetch
+        "$PWD/blood-toolchain/blood" build bloodfin.main --release --offline -o bloodfin
+
+        install -Dm755 bloodfin /app/bin/bloodfin
+        install -Dm644 flatpak/io.github.seankuipers.Bloodfin.desktop \
+          /app/share/applications/io.github.seankuipers.Bloodfin.desktop
+        install -Dm644 flatpak/io.github.seankuipers.Bloodfin.metainfo.xml \
+          /app/share/metainfo/io.github.seankuipers.Bloodfin.metainfo.xml
+        install -Dm644 flatpak/io.github.seankuipers.Bloodfin.svg \
+          /app/share/icons/hicolor/scalable/apps/io.github.seankuipers.Bloodfin.svg
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - .flatpak-builder
+          - build-dir
+          - repo
+          - bloodfin
+      - type: archive
+        only-arches:
+          - x86_64
+        dest: blood-toolchain
+        strip-components: 0
+        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+        sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+      - type: archive
+        only-arches:
+          - aarch64
+        dest: blood-toolchain
+        strip-components: 0
+        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-arm64.tar.gz
+        sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+      - type: git
+        url: https://github.com/anomalyco/blood.git
+        tag: v0.0.26
+        commit: 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+        dest: blood-pkgs-repo

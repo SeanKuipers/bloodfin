@@ -327,7 +327,7 @@ int32_t bf_player_play(
     mpv_set_option_string(m, "hwdec", "v4l2m2m-copy");
     mpv_set_option_string(m, "hwdec-extra-frames", "2");
     mpv_set_option_string(m, "vd-lavc-dr", "yes");
-    mpv_set_option_string(m, "ao", "pipewire");
+    mpv_set_option_string(m, "ao", "pipewire,pulse");
     mpv_set_option_string(m, "keep-open", "no");
     mpv_set_option_string(m, "ytdl", "no");
     mpv_set_option_string(m, "sub-auto", "no");

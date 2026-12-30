@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Bloodfin
+GenericName=Jellyfin Media Client
+Comment=Lightweight native Jellyfin client for Movies and TV
+Exec=bloodfin %U
+Icon=io.github.seankuipers.Bloodfin
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Player;TV;
+Keywords=Jellyfin;Media;Movies;TV;Streaming;Video;mpv;
+StartupNotify=true
+StartupWMClass=io.github.seankuipers.Bloodfin

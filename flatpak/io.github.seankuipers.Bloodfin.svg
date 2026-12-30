@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171615"/>
+      <stop offset="100%" stop-color="#0a0a0a"/>
+    </linearGradient>
+    <linearGradient id="crimson" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f02b47"/>
+      <stop offset="100%" stop-color="#dc1f3a"/>
+    </linearGradient>
+  </defs>
+  <!-- Ink-black plate with hairline border -->
+  <rect x="8" y="8" width="112" height="112" rx="22" fill="url(#bg)" stroke="#3b3732" stroke-width="2.5"/>
+  <!-- Inner recessed frame -->
+  <rect x="16" y="16" width="96" height="96" rx="15" fill="#111111" stroke="#24221f" stroke-width="1.5"/>
+  <!-- Signature Bloodfin crimson accent bar -->
+  <rect x="30" y="34" width="10" height="60" rx="2" fill="url(#crimson)"/>
+  <!-- Crisp geometric play fin -->
+  <path d="M52 36 L98 64 L52 92 Z" fill="#f3f1ed"/>
+  <!-- Crimson inner fin cut -->
+  <path d="M52 64 L82 64 L52 82 Z" fill="#dc1f3a" opacity="0.92"/>
+</svg>

@@ -29,7 +29,32 @@ bloodfin/
 └── vendor/ui*        # Blood v0.0.26 pkg/ui + Linux external Vulkan texture upload fast path
 ```
 
-## Prerequisites (Linux ARM64 / x86_64)
+## Install (Flatpak)
+
+Prebuilt `.flatpak` bundles for **Linux ARM64 (Steam Frame / SteamOS)** and **Linux x86_64** are published on [GitHub Releases](https://github.com/SeanKuipers/bloodfin/releases):
+
+```sh
+# Steam Frame / Linux ARM64 (aarch64)
+flatpak install --user bloodfin-v0.1.0-aarch64.flatpak
+
+# Linux Desktop (x86_64)
+flatpak install --user bloodfin-v0.1.0-x86_64.flatpak
+
+# Run
+flatpak run io.github.seankuipers.Bloodfin
+```
+
+To build the Flatpak bundle locally from source:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+flatpak-builder --user --force-clean --repo=repo build-dir flatpak/io.github.seankuipers.Bloodfin.yml
+flatpak build-bundle repo bloodfin-$(uname -m).flatpak io.github.seankuipers.Bloodfin \
+  --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+```
+
+## Prerequisites (Building from Source)
 
 - [Blood](https://blood-lang.org) `0.0.26` and Clang 19+ (`lld`)
 - `wgpu-native` v29 unpacked to `~/.local/wgpu-native`

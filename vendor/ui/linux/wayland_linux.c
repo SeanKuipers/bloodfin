@@ -1375,8 +1375,16 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
 }
 static const struct wl_registry_listener reg_l = { .global = reg_global, .global_remove = reg_remove };
 
-// The lowercase, dash-joined title as the window's app id.
+// The window's app id: FLATPAK_ID when sandboxed, otherwise the lowercase, dash-joined title.
 static void app_id_of(const char *title, char *out, size_t cap) {
+    const char *flatpak_id = getenv("FLATPAK_ID");
+    if (flatpak_id && flatpak_id[0]) {
+        size_t n = strlen(flatpak_id);
+        if (n + 1 > cap) n = cap - 1;
+        memcpy(out, flatpak_id, n);
+        out[n] = 0;
+        return;
+    }
     size_t o = 0;
     for (size_t i = 0; title[i] && o + 1 < cap; i++) {
         char c = title[i];

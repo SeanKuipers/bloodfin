@@ -1,0 +1,172 @@
+name: Flatpak Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'pkg/**'
+      - 'vendor/**'
+      - 'flatpak/**'
+      - 'workspace.blood'
+      - 'package.lock'
+      - '.github/workflows/flatpak.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing or new GitHub release tag (e.g. v0.1.0) to attach bundles to'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Flatpak (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version label
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            echo "version=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Flatpak build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flatpak \
+            flatpak-builder \
+            appstream \
+            desktop-file-utils \
+            ca-certificates
+
+      - name: Validate desktop and AppStream metadata
+        run: |
+          desktop-file-validate flatpak/io.github.seankuipers.Bloodfin.desktop
+          appstreamcli validate --no-net flatpak/io.github.seankuipers.Bloodfin.metainfo.xml
+
+      - name: Configure Flathub and install runtime/SDK
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub \
+            org.freedesktop.Platform//25.08 \
+            org.freedesktop.Sdk//25.08
+
+      - name: Build Flatpak and export repository
+        run: |
+          flatpak-builder \
+            --user \
+            --disable-rofiles-fuse \
+            --force-clean \
+            --repo=repo \
+            build-dir \
+            flatpak/io.github.seankuipers.Bloodfin.yml
+
+      - name: Build single-file Flatpak bundle
+        run: |
+          BUNDLE="bloodfin-${{ steps.meta.outputs.version }}-${{ matrix.arch }}.flatpak"
+          flatpak build-bundle \
+            repo \
+            "${BUNDLE}" \
+            io.github.seankuipers.Bloodfin \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          ls -lh "${BUNDLE}"
+          sha256sum "${BUNDLE}" > "${BUNDLE}.sha256"
+
+      - name: Upload Flatpak bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-${{ matrix.arch }}
+          path: |
+            bloodfin-*.flatpak
+            bloodfin-*.flatpak.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.ref_type == 'tag' || inputs.release_tag != ''
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built Flatpak bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: flatpak-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum *.flatpak > SHA256SUMS.txt
+          rm -f *.flatpak.sha256
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          fi
+
+          NOTES_FILE="$(mktemp)"
+          cat > "$NOTES_FILE" <<EOF
+          ## Bloodfin ${TAG} — Flatpak Release
+
+          Single-file Flatpak bundles for **Linux ARM64 (Steam Frame / SteamOS)** and **Linux x86_64** desktops, built on \`org.freedesktop.Platform//25.08\` with embedded \`libmpv\` (\`vo=libmpv\`, \`-Ddrm=disabled\`, PipeWire + PulseAudio, \`libass\`) and \`wgpu-native\` v29.
+
+          ### Install
+
+          **Steam Frame / Linux ARM64 (\`aarch64\`):**
+          \`\`\`sh
+          flatpak install --user bloodfin-${TAG}-aarch64.flatpak
+          flatpak run io.github.seankuipers.Bloodfin
+          \`\`\`
+
+          **Linux Desktop (\`x86_64\`):**
+          \`\`\`sh
+          flatpak install --user bloodfin-${TAG}-x86_64.flatpak
+          flatpak run io.github.seankuipers.Bloodfin
+          \`\`\`
+
+          > **Note:** On first install, Flatpak automatically downloads \`org.freedesktop.Platform//25.08\` (including \`codecs-extra\`) from Flathub.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.flatpak dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" \
+              dist/*.flatpak \
+              dist/SHA256SUMS.txt \
+              --title "Bloodfin ${TAG}" \
+              --notes-file "$NOTES_FILE"
+          fi

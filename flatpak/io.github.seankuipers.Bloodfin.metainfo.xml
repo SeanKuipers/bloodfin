@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.seankuipers.Bloodfin</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Bloodfin</name>
+  <summary>Lightweight native Jellyfin client for Movies and TV</summary>
+  <developer id="io.github.seankuipers">
+    <name>Sean Kuipers</name>
+  </developer>
+
+  <description>
+    <p>
+      Bloodfin is a lightweight native Jellyfin client for Movies and TV written
+      in Blood with a native Vulkan GPU UI and embedded libmpv playback.
+    </p>
+    <p>
+      Designed for Steam Frame (Linux ARM64 / SteamOS) and Linux Wayland desktops,
+      Bloodfin cuts memory usage down to ~69 MB PSS compared to Electron/CEF web
+      wrappers while keeping responsive library browsing and full in-app cinema
+      playback.
+    </p>
+    <ul>
+      <li>HTTPS login and Quick Connect auto-polling</li>
+      <li>Continue Watching, Next Up, multi-library browser, sorting, filtering, and live search</li>
+      <li>Single-window embedded libmpv player with hardware decoding, PipeWire audio, and libass subtitles</li>
+      <li>Track picker, subtitle sync, auto-play Next Episode, Intro Skipper, and 720p/1080p toggle</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.seankuipers.Bloodfin.desktop</launchable>
+
+  <url type="homepage">https://github.com/SeanKuipers/bloodfin</url>
+  <url type="bugtracker">https://github.com/SeanKuipers/bloodfin/issues</url>
+  <url type="vcs-browser">https://github.com/SeanKuipers/bloodfin</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#dc1f3a</color>
+    <color type="primary" scheme_preference="dark">#0a0a0a</color>
+  </branding>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Home screen with Continue Watching and Next Up shelves</caption>
+      <image>https://raw.githubusercontent.com/SeanKuipers/bloodfin/main/screenshots/bloodfin-home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Single-window in-app video player with translucent cinema HUD</caption>
+      <image>https://raw.githubusercontent.com/SeanKuipers/bloodfin/main/screenshots/bloodfin-player.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Detail view with cast, seasons, and similar titles</caption>
+      <image>https://raw.githubusercontent.com/SeanKuipers/bloodfin/main/screenshots/bloodfin-detail.png</image>
+    </screenshot>
+  </screenshots>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>gamepad</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.0" date="2026-12-30">
+      <description>
+        <p>Initial Flatpak release of Bloodfin for Linux x86_64 and ARM64 (Steam Frame).</p>
+      </description>
+    </release>
+  </releases>
+</component>
