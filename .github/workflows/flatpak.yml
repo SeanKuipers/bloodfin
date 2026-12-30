@@ -16,12 +16,18 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional existing or new GitHub release tag (e.g. v0.1.0) to attach bundles to'
+        description: 'Optional GitHub release tag (e.g. v0.1.0) to publish bundles & GitHub Pages repo'
         required: false
         default: ''
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: flatpak-pages
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -32,9 +38,9 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: ubuntu-24.04
+            runner: ubuntu-latest
           - arch: aarch64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
 
     steps:
       - name: Checkout repository
@@ -80,26 +86,30 @@ jobs:
             org.freedesktop.Sdk//25.08 \
             org.freedesktop.Sdk.Extension.llvm21//25.08
 
-      - name: Build Flatpak and export repository
+      - name: Build Flatpak and export OSTree repo
         run: |
           flatpak-builder \
             --user \
             --disable-rofiles-fuse \
             --force-clean \
+            --default-branch=stable \
             --repo=repo \
             build-dir \
             flatpak/io.github.seankuipers.Bloodfin.yml
 
-      - name: Build single-file Flatpak bundle
+      - name: Build single-file Flatpak bundle and package OSTree repo
         run: |
           BUNDLE="bloodfin-${{ steps.meta.outputs.version }}-${{ matrix.arch }}.flatpak"
           flatpak build-bundle \
             repo \
             "${BUNDLE}" \
             io.github.seankuipers.Bloodfin \
-            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+            stable \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
           ls -lh "${BUNDLE}"
           sha256sum "${BUNDLE}" > "${BUNDLE}.sha256"
+          tar -cf "ostree-repo-${{ matrix.arch }}.tar" -C repo .
+          ls -lh "ostree-repo-${{ matrix.arch }}.tar"
 
       - name: Upload Flatpak bundle artifact
         uses: actions/upload-artifact@v4
@@ -110,11 +120,18 @@ jobs:
             bloodfin-*.flatpak.sha256
           if-no-files-found: error
 
+      - name: Upload OSTree repo artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ostree-repo-${{ matrix.arch }}
+          path: ostree-repo-${{ matrix.arch }}.tar
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
     needs: build
     if: github.ref_type == 'tag' || inputs.release_tag != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
@@ -148,9 +165,18 @@ jobs:
           cat > "$NOTES_FILE" <<EOF
           ## Bloodfin ${TAG} — Flatpak Release
 
-          Single-file Flatpak bundles for **Linux ARM64 (Steam Frame / SteamOS)** and **Linux x86_64** desktops, built on \`org.freedesktop.Platform//25.08\` with embedded \`libmpv\` (\`vo=libmpv\`, \`-Ddrm=disabled\`, PipeWire + PulseAudio, \`libass\`) and \`wgpu-native\` v29.
+          Native Jellyfin client for **Steam Frame / Linux ARM64 (\`aarch64\`)** and **Linux Desktop (\`x86_64\`)**, built on \`org.freedesktop.Platform//25.08\` with embedded \`libmpv\` (\`vo=libmpv\`, \`-Ddrm=disabled\`, PipeWire + PulseAudio, \`libass\`) and \`wgpu-native\` v29.
 
-          ### Install
+          ### Recommended: Install from Flatpak Repo (Auto-Updates)
+
+          Works on both **Steam Frame (\`aarch64\`)** and **Linux Desktop (\`x86_64\`)**:
+          \`\`\`sh
+          flatpak install --user https://seankuipers.github.io/bloodfin/bloodfin.flatpakref
+          flatpak run io.github.seankuipers.Bloodfin
+          \`\`\`
+          Future releases update automatically via \`flatpak update\`.
+
+          ### Or: Offline Single-File Bundle
 
           **Steam Frame / Linux ARM64 (\`aarch64\`):**
           \`\`\`sh
@@ -163,16 +189,102 @@ jobs:
           flatpak install --user bloodfin-${TAG}-x86_64.flatpak
           flatpak run io.github.seankuipers.Bloodfin
           \`\`\`
-
-          > **Note:** On first install, Flatpak automatically downloads \`org.freedesktop.Platform//25.08\` (including \`codecs-extra\`) from Flathub.
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.flatpak dist/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" \
+              dist/*.flatpak \
+              dist/SHA256SUMS.txt \
+              flatpak/bloodfin.flatpakref \
+              flatpak/bloodfin.flatpakrepo \
+              --clobber
           else
             gh release create "$TAG" \
               dist/*.flatpak \
               dist/SHA256SUMS.txt \
+              flatpak/bloodfin.flatpakref \
+              flatpak/bloodfin.flatpakrepo \
               --title "Bloodfin ${TAG}" \
               --notes-file "$NOTES_FILE"
           fi
+
+  publish-pages:
+    name: Publish GitHub Pages Flatpak Repo
+    needs: build
+    if: github.ref_type == 'tag' || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Flatpak, OSTree, and GnuPG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak ostree gnupg
+
+      - name: Download OSTree repo artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ostree-repo-*
+          merge-multiple: true
+          path: ostree-in
+
+      - name: Build signed multi-arch OSTree repo for GitHub Pages
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --import
+
+          mkdir -p site/repo ostree-x86_64 ostree-aarch64
+          tar -xf ostree-in/ostree-repo-x86_64.tar -C ostree-x86_64
+          tar -xf ostree-in/ostree-repo-aarch64.tar -C ostree-aarch64
+
+          ostree init --mode=archive-z2 --repo=site/repo
+          ostree pull-local --repo=site/repo ostree-x86_64
+          ostree pull-local --repo=site/repo ostree-aarch64
+
+          # Sign every OSTree ref so Flatpak verifies commits with GPGKey
+          while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            echo "Signing ref: $ref"
+            ostree gpg-sign --repo=site/repo --gpg-homedir="$GNUPGHOME" "$ref" "$FLATPAK_GPG_KEY_ID"
+          done < <(ostree refs --repo=site/repo)
+
+          flatpak build-update-repo \
+            --title="Bloodfin" \
+            --generate-static-deltas \
+            --gpg-homedir="$GNUPGHOME" \
+            --gpg-sign="$FLATPAK_GPG_KEY_ID" \
+            site/repo
+
+          install -Dm644 flatpak/pages/index.html site/index.html
+          install -Dm644 flatpak/io.github.seankuipers.Bloodfin.svg site/icon.svg
+          install -Dm644 flatpak/bloodfin.flatpakref site/bloodfin.flatpakref
+          install -Dm644 flatpak/bloodfin.flatpakrepo site/bloodfin.flatpakrepo
+          install -Dm644 flatpak/bloodfin.gpg.asc site/bloodfin.gpg.asc
+          touch site/.nojekyll
+
+          rm -rf "$GNUPGHOME"
+          ls -la site
+          ostree refs --repo=site/repo
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

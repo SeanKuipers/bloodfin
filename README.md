@@ -31,27 +31,30 @@ bloodfin/
 
 ## Install (Flatpak)
 
-Prebuilt `.flatpak` bundles for **Linux ARM64 (Steam Frame / SteamOS)** and **Linux x86_64** are published on [GitHub Releases](https://github.com/SeanKuipers/bloodfin/releases):
+Install Bloodfin directly from the signed [Bloodfin Flatpak Repository](https://seankuipers.github.io/bloodfin/) (works on both **Steam Frame / ARM64** and **Linux x86_64**, with automatic updates via `flatpak update`):
 
 ```sh
-# Steam Frame / Linux ARM64 (aarch64)
-flatpak install --user bloodfin-v0.1.0-aarch64.flatpak
-
-# Linux Desktop (x86_64)
-flatpak install --user bloodfin-v0.1.0-x86_64.flatpak
-
-# Run
+flatpak install --user https://seankuipers.github.io/bloodfin/bloodfin.flatpakref
 flatpak run io.github.seankuipers.Bloodfin
 ```
+
+Or add the repository explicitly:
+
+```sh
+flatpak remote-add --user --if-not-exists bloodfin https://seankuipers.github.io/bloodfin/bloodfin.flatpakrepo
+flatpak install --user bloodfin io.github.seankuipers.Bloodfin
+```
+
+Single-file `.flatpak` bundles for offline installs are also attached to each [GitHub Release](https://github.com/SeanKuipers/bloodfin/releases).
 
 To build the Flatpak bundle locally from source:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.llvm21//25.08
-flatpak-builder --user --force-clean --repo=repo build-dir flatpak/io.github.seankuipers.Bloodfin.yml
-flatpak build-bundle repo bloodfin-$(uname -m).flatpak io.github.seankuipers.Bloodfin \
-  --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+flatpak-builder --user --force-clean --default-branch=stable --repo=repo build-dir flatpak/io.github.seankuipers.Bloodfin.yml
+flatpak build-bundle repo bloodfin-$(uname -m).flatpak io.github.seankuipers.Bloodfin stable \
+  --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 ```
 
 ## Prerequisites (Building from Source)
