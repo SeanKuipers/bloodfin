@@ -378,7 +378,7 @@ pub fn image_request(s: Session, img: ImageRef, fill_w: u64, fill_h: u64) -> Req
     let tag_q = if img.tag.is_empty() { "" } else { "&tag=${url_encode(img.tag)}" }
     RequestSpec {
         method: .Get
-        url: "${s.server_url}/Items/${url_encode(img.item_id)}/Images/${img.image_type}?fillWidth=${fill_w}&fillHeight=${fill_h}&quality=84&format=Jpg${tag_q}"
+        url: "${s.server_url}/Items/${url_encode(img.item_id)}/Images/${img.image_type}?fillWidth=${fill_w}&fillHeight=${fill_h}&quality=84${tag_q}"
         auth_header: session_auth_header(s)
         max_bytes: 2_097_152
     }

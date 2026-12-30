@@ -1803,6 +1803,11 @@ priv fn poll_background(
     if s.posters.process_queue(mut sh, 2) {
         changed = true
     }
+    if s.posters.needs_rescan {
+        s.posters.needs_rescan = false
+        s.needs_poster_scan = true
+        changed = true
+    }
 
     let now = std.perf.now_ns()
 

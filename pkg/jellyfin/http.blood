@@ -182,3 +182,8 @@ pub fn write_cached_image(cache_key: str, bytes: [u8]) -> bool needs { std.sys.E
     }
     (try std.sys.Fs.write(path, owned)).is_ok()
 }
+
+pub fn remove_cached_image(cache_key: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let path = std.path.join(cache_dir(), "${safe_cache_key(cache_key)}.img")
+    (try std.sys.Fs.remove(path)).is_ok()
+}

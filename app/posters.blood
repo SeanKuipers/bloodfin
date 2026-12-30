@@ -27,6 +27,7 @@ pub struct PosterCache {
     pub failed: Set<str>
     pub decode_queue: Vec<PosterUploadJob>
     pub clock: u64
+    pub needs_rescan: bool
 }
 
 pub fn PosterCache.new() -> PosterCache {
@@ -36,6 +37,7 @@ pub fn PosterCache.new() -> PosterCache {
         failed: Set.new()
         decode_queue: []
         clock: 1
+        needs_rescan: false
     }
 }
 
@@ -170,12 +172,12 @@ pub fn PosterCache.process_queue(
     while count < max_per_frame && !cache.decode_queue.is_empty() {
         let job = cache.decode_queue.pop() catch { NotFound { .. } => break }
         count += 1
-        if job.write_disk {
-            let _ = jellyfin.write_cached_image(job.key, job.encoded.view_of())
-        }
         let decoded = try image.decode(job.encoded.view_of(), image.Caps.default())
         match move decoded {
             .Ok(raw_img) => {
+                if job.write_disk {
+                    let _ = jellyfin.write_cached_image(job.key, job.encoded.view_of())
+                }
                 let (target_w, target_h) = match job.shape {
                     .Portrait => (POSTER_TEX_W, POSTER_TEX_H)
                     .Landscape => (LANDSCAPE_TEX_W, LANDSCAPE_TEX_H)
@@ -203,7 +205,13 @@ pub fn PosterCache.process_queue(
             }
             .Err(_) => {
                 let _ = cache.requested.remove(job.key)
-                let _ = cache.failed.insert(job.key)
+                if !job.write_disk {
+                    // Corrupt/undecodable disk cache entry: delete it and re-fetch fresh from Jellyfin.
+                    let _ = jellyfin.remove_cached_image(job.key)
+                    cache.needs_rescan = true
+                } else {
+                    let _ = cache.failed.insert(job.key)
+                }
             }
         }
     }
