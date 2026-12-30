@@ -67,6 +67,17 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.1" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Mask password input on the Connect screen with a SHOW/HIDE toggle</li>
+          <li>Add mouse Back/Forward thumb button navigation (Wayland and X11)</li>
+          <li>Resume or play episodes directly on click from Home and season lists</li>
+          <li>Speed up top/bottom player HUD fadeout in fullscreen mode</li>
+          <li>Fix external, embedded, and transcoded subtitle rendering in libmpv</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-30">
       <description>
         <p>Initial Flatpak release of Bloodfin for Linux x86_64 and ARM64 (Steam Frame).</p>
