@@ -1,9 +1,42 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <process.h>
+typedef CRITICAL_SECTION bf_mutex_t;
+typedef CONDITION_VARIABLE bf_cond_t;
+typedef HANDLE bf_thread_t;
+#define bf_mutex_init(m)      InitializeCriticalSection(m)
+#define bf_mutex_destroy(m)   DeleteCriticalSection(m)
+#define bf_mutex_lock(m)      EnterCriticalSection(m)
+#define bf_mutex_unlock(m)    LeaveCriticalSection(m)
+#define bf_cond_init(c)       InitializeConditionVariable(c)
+#define bf_cond_destroy(c)    ((void)(c))
+#define bf_cond_wait(c, m)    SleepConditionVariableCS((c), (m), INFINITE)
+#define bf_cond_signal(c)     WakeConditionVariable(c)
+#define bf_cond_broadcast(c)  WakeAllConditionVariable(c)
+#define bf_malloc_trim()      ((void)0)
+#else
 #define _POSIX_C_SOURCE 200809L
-#include <locale.h>
 #include <malloc.h>
+#include <pthread.h>
+typedef pthread_mutex_t bf_mutex_t;
+typedef pthread_cond_t bf_cond_t;
+typedef pthread_t bf_thread_t;
+#define bf_mutex_init(m)      pthread_mutex_init((m), NULL)
+#define bf_mutex_destroy(m)   pthread_mutex_destroy(m)
+#define bf_mutex_lock(m)      pthread_mutex_lock(m)
+#define bf_mutex_unlock(m)    pthread_mutex_unlock(m)
+#define bf_cond_init(c)       pthread_cond_init((c), NULL)
+#define bf_cond_destroy(c)    pthread_cond_destroy(c)
+#define bf_cond_wait(c, m)    pthread_cond_wait((c), (m))
+#define bf_cond_signal(c)     pthread_cond_signal(c)
+#define bf_cond_broadcast(c)  pthread_cond_broadcast(c)
+#define bf_malloc_trim()      malloc_trim(0)
+#endif
+
+#include <locale.h>
 #include <mpv/client.h>
 #include <mpv/render.h>
-#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -22,22 +55,38 @@
 #define BF_VIDEO_1080_W 1920u
 #define BF_VIDEO_1080_H 1080u
 
-// Weakly linked into Bloodfin's main binary from vendor/ui/linux/shell_linux.c so pkg/player
-// unit tests can link standalone without vendor/ui.
+// Weakly linked into Bloodfin's main binary from vendor/ui so pkg/player unit tests can link
+// standalone without vendor/ui.
+#ifdef _WIN32
+uint64_t bf_player_upload_external_stub(
+    uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
+    uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
+) {
+    (void)host; (void)slot; (void)pixels; (void)pixels_len;
+    (void)w; (void)h; (void)row_bytes; (void)order;
+    return 0uLL;
+}
+extern uint64_t blood_ui_upload_external_pixels(
+    uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
+    uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
+);
+#pragma comment(linker, "/alternatename:blood_ui_upload_external_pixels=bf_player_upload_external_stub")
+#else
 __attribute__((weak)) extern uint64_t blood_ui_upload_external_pixels(
     uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
     uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
 );
+#endif
 
 typedef struct {
     mpv_handle *mpv;
     mpv_render_context *render_ctx;
 
-    pthread_t render_thread;
+    bf_thread_t render_thread;
     bool thread_running;
-    pthread_mutex_t render_mu;
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
+    bf_mutex_t render_mu;
+    bf_mutex_t mu;
+    bf_cond_t cv;
     bool stop_requested;
     bool frame_pending;
 
@@ -146,33 +195,33 @@ static char *dup_str(const uint8_t *p, size_t n) {
 static void on_mpv_render_update(void *ctx) {
     BfPlayer *p = (BfPlayer *)ctx;
     if (!p) return;
-    pthread_mutex_lock(&p->mu);
+    bf_mutex_lock(&p->mu);
     p->frame_pending = true;
-    pthread_cond_signal(&p->cv);
-    pthread_mutex_unlock(&p->mu);
+    bf_cond_signal(&p->cv);
+    bf_mutex_unlock(&p->mu);
 }
 
 static void *render_thread_main(void *arg) {
     BfPlayer *p = (BfPlayer *)arg;
     for (;;) {
-        pthread_mutex_lock(&p->mu);
+        bf_mutex_lock(&p->mu);
         while (!p->stop_requested && (!p->frame_pending || (1 - p->front_idx) == p->uploading_idx)) {
-            pthread_cond_wait(&p->cv, &p->mu);
+            bf_cond_wait(&p->cv, &p->mu);
         }
         if (p->stop_requested) {
-            pthread_mutex_unlock(&p->mu);
+            bf_mutex_unlock(&p->mu);
             break;
         }
         p->frame_pending = false;
-        pthread_mutex_unlock(&p->mu);
+        bf_mutex_unlock(&p->mu);
 
-        pthread_mutex_lock(&p->render_mu);
-        pthread_mutex_lock(&p->mu);
+        bf_mutex_lock(&p->render_mu);
+        bf_mutex_lock(&p->mu);
         bool stopping = p->stop_requested;
         int back_idx = 1 - p->front_idx;
         if (back_idx == p->uploading_idx) {
-            pthread_mutex_unlock(&p->mu);
-            pthread_mutex_unlock(&p->render_mu);
+            bf_mutex_unlock(&p->mu);
+            bf_mutex_unlock(&p->render_mu);
             continue;
         }
         uint8_t *dst = p->buf[back_idx];
@@ -180,7 +229,7 @@ static void *render_thread_main(void *arg) {
         uint32_t max_h = p->render_h;
         double aspect = p->video_aspect;
         mpv_render_context *rctx = p->render_ctx;
-        pthread_mutex_unlock(&p->mu);
+        bf_mutex_unlock(&p->mu);
 
         uint32_t fw = max_w;
         uint32_t fh = max_h;
@@ -195,7 +244,7 @@ static void *render_thread_main(void *arg) {
                     { MPV_RENDER_PARAM_SW_SIZE, size },
                     // Use "rgb0" instead of "rgba" so libmpv composites subtitles directly
                     // without requiring zimg premul/unpremul passes (which fail when mpv is
-                    // built without zimg), then restore opaque alpha for Vulkan sampling.
+                    // built without zimg), then restore opaque alpha for Vulkan/D3D12 sampling.
                     { MPV_RENDER_PARAM_SW_FORMAT, (void *)"rgb0" },
                     { MPV_RENDER_PARAM_SW_STRIDE, &stride },
                     { MPV_RENDER_PARAM_SW_POINTER, dst },
@@ -206,21 +255,28 @@ static void *render_thread_main(void *arg) {
                     for (size_t i = 0; i < pixel_count; i++) {
                         dst[i * 4u + 3u] = 0xFFu;
                     }
-                    pthread_mutex_lock(&p->mu);
+                    bf_mutex_lock(&p->mu);
                     if (!p->stop_requested && p->buf[back_idx] == dst) {
                         p->front_idx = back_idx;
                         p->frame_w = fw;
                         p->frame_h = fh;
                         p->frame_seq++;
                     }
-                    pthread_mutex_unlock(&p->mu);
+                    bf_mutex_unlock(&p->mu);
                 }
             }
         }
-        pthread_mutex_unlock(&p->render_mu);
+        bf_mutex_unlock(&p->render_mu);
     }
     return NULL;
 }
+
+#ifdef _WIN32
+static unsigned __stdcall render_thread_win(void *arg) {
+    render_thread_main(arg);
+    return 0u;
+}
+#endif
 
 static void stop_mpv(BfPlayer *p) {
     if (!p) return;
@@ -228,11 +284,17 @@ static void stop_mpv(BfPlayer *p) {
         mpv_render_context_set_update_callback(p->render_ctx, NULL, NULL);
     }
     if (p->thread_running) {
-        pthread_mutex_lock(&p->mu);
+        bf_mutex_lock(&p->mu);
         p->stop_requested = true;
-        pthread_cond_broadcast(&p->cv);
-        pthread_mutex_unlock(&p->mu);
+        bf_cond_broadcast(&p->cv);
+        bf_mutex_unlock(&p->mu);
+#ifdef _WIN32
+        WaitForSingleObject(p->render_thread, INFINITE);
+        CloseHandle(p->render_thread);
+        p->render_thread = NULL;
+#else
         pthread_join(p->render_thread, NULL);
+#endif
         p->thread_running = false;
     }
     if (p->render_ctx) {
@@ -272,16 +334,16 @@ static void stop_mpv(BfPlayer *p) {
     free(p->pending_ext_sub);
     p->pending_ext_sub = NULL;
     // Return freed libmpv/FFmpeg heap arenas immediately to the OS kernel.
-    malloc_trim(0);
+    bf_malloc_trim();
 }
 
 uint64_t bf_player_create(void) {
     setlocale(LC_NUMERIC, "C");
     BfPlayer *p = (BfPlayer *)calloc(1, sizeof(BfPlayer));
     if (!p) return 0;
-    pthread_mutex_init(&p->render_mu, NULL);
-    pthread_mutex_init(&p->mu, NULL);
-    pthread_cond_init(&p->cv, NULL);
+    bf_mutex_init(&p->render_mu);
+    bf_mutex_init(&p->mu);
+    bf_cond_init(&p->cv);
     p->render_w = BF_VIDEO_720_W;
     p->render_h = BF_VIDEO_720_H;
     p->uploading_idx = -1;
@@ -298,9 +360,9 @@ void bf_player_destroy(uint64_t handle) {
     BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
     if (!p) return;
     stop_mpv(p);
-    pthread_cond_destroy(&p->cv);
-    pthread_mutex_destroy(&p->mu);
-    pthread_mutex_destroy(&p->render_mu);
+    bf_cond_destroy(&p->cv);
+    bf_mutex_destroy(&p->mu);
+    bf_mutex_destroy(&p->render_mu);
     free(p);
 }
 
@@ -396,18 +458,30 @@ int32_t bf_player_play(
 
     mpv_set_option_string(m, "config", "no");
     mpv_set_option_string(m, "vo", "libmpv");
+#ifdef _WIN32
+    mpv_set_option_string(m, "hwdec", "auto-copy");
+    mpv_set_option_string(m, "hwdec-extra-frames", "2");
+    mpv_set_option_string(m, "vd-lavc-dr", "yes");
+    mpv_set_option_string(m, "ao", "wasapi");
+#else
     mpv_set_option_string(m, "hwdec", "v4l2m2m-copy");
     mpv_set_option_string(m, "hwdec-extra-frames", "2");
     mpv_set_option_string(m, "vd-lavc-dr", "yes");
     mpv_set_option_string(m, "ao", "pipewire,pulse");
+#endif
     mpv_set_option_string(m, "keep-open", "no");
     mpv_set_option_string(m, "ytdl", "no");
     mpv_set_option_string(m, "sub-auto", "no");
     mpv_set_option_string(m, "sub-visibility", "yes");
     mpv_set_option_string(m, "sub-ass", "yes");
     mpv_set_option_string(m, "embeddedfonts", "yes");
+#ifdef _WIN32
+    mpv_set_option_string(m, "sub-font-provider", "auto");
+    mpv_set_option_string(m, "sub-font", "Segoe UI");
+#else
     mpv_set_option_string(m, "sub-font-provider", "fontconfig");
     mpv_set_option_string(m, "sub-font", "sans-serif");
+#endif
     mpv_set_option_string(m, "sub-use-margins", "no");
     mpv_set_option_string(m, "sws-scaler", "fast-bilinear");
     mpv_set_option_string(m, "sws-fast", "yes");
@@ -477,10 +551,18 @@ int32_t bf_player_play(
     p->render_ctx = rctx;
     p->stop_requested = false;
     p->frame_pending = false;
+#ifdef _WIN32
+    p->render_thread = (HANDLE)_beginthreadex(NULL, 0, render_thread_win, p, 0, NULL);
+    if (!p->render_thread) {
+        stop_mpv(p);
+        return -4;
+    }
+#else
     if (pthread_create(&p->render_thread, NULL, render_thread_main, p) != 0) {
         stop_mpv(p);
         return -4;
     }
+#endif
     p->thread_running = true;
     mpv_render_context_set_update_callback(rctx, on_mpv_render_update, p);
 
@@ -523,9 +605,9 @@ void bf_player_set_resolution(uint64_t handle, uint32_t req_w, uint32_t req_h) {
     sanitize_dims(req_w, req_h, &rw, &rh);
     size_t new_bytes = (size_t)rw * (size_t)rh * 4u;
 
-    pthread_mutex_lock(&p->render_mu);
+    bf_mutex_lock(&p->render_mu);
     if (p->render_w == rw && p->render_h == rh) {
-        pthread_mutex_unlock(&p->render_mu);
+        bf_mutex_unlock(&p->render_mu);
         return;
     }
     uint8_t *old0 = NULL;
@@ -536,10 +618,10 @@ void bf_player_set_resolution(uint64_t handle, uint32_t req_w, uint32_t req_h) {
         if (!nb0 || !nb1) {
             free(nb0);
             free(nb1);
-            pthread_mutex_unlock(&p->render_mu);
+            bf_mutex_unlock(&p->render_mu);
             return;
         }
-        pthread_mutex_lock(&p->mu);
+        bf_mutex_lock(&p->mu);
         old0 = p->buf[0];
         old1 = p->buf[1];
         p->buf[0] = nb0;
@@ -551,20 +633,20 @@ void bf_player_set_resolution(uint64_t handle, uint32_t req_w, uint32_t req_h) {
         p->frame_h = rh;
         p->front_idx = 0;
         p->frame_pending = true;
-        pthread_cond_signal(&p->cv);
-        pthread_mutex_unlock(&p->mu);
+        bf_cond_signal(&p->cv);
+        bf_mutex_unlock(&p->mu);
     } else {
-        pthread_mutex_lock(&p->mu);
+        bf_mutex_lock(&p->mu);
         p->render_w = rw;
         p->render_h = rh;
-        pthread_mutex_unlock(&p->mu);
+        bf_mutex_unlock(&p->mu);
     }
-    pthread_mutex_unlock(&p->render_mu);
+    bf_mutex_unlock(&p->render_mu);
 
     if (old0 || old1) {
         free(old0);
         free(old1);
-        malloc_trim(0);
+        bf_malloc_trim();
     }
 }
 
@@ -647,11 +729,11 @@ void bf_player_poll(uint64_t handle, BfPlayerSnapshot *out) {
                         if (prop->format == MPV_FORMAT_DOUBLE) {
                             double a = *(double *)prop->data;
                             if (a > 0.5 && a < 4.0) {
-                                pthread_mutex_lock(&p->mu);
+                                bf_mutex_lock(&p->mu);
                                 p->video_aspect = a;
                                 p->frame_pending = true;
-                                pthread_cond_signal(&p->cv);
-                                pthread_mutex_unlock(&p->mu);
+                                bf_cond_signal(&p->cv);
+                                bf_mutex_unlock(&p->mu);
                             }
                         }
                         break;
@@ -683,10 +765,10 @@ void bf_player_poll(uint64_t handle, BfPlayerSnapshot *out) {
         }
     }
 
-    pthread_mutex_lock(&p->mu);
+    bf_mutex_lock(&p->mu);
     uint64_t seq = p->frame_seq;
     double aspect = p->video_aspect;
-    pthread_mutex_unlock(&p->mu);
+    bf_mutex_unlock(&p->mu);
 
     out->active = p->active ? 1 : 0;
     out->paused = p->paused ? 1 : 0;
@@ -718,11 +800,15 @@ int32_t bf_player_upload_frame(
     uint64_t *last_seq
 ) {
     BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
+#ifdef _WIN32
+    if (!p || !ui_host || !last_seq) return 0;
+#else
     if (!p || !ui_host || !last_seq || !blood_ui_upload_external_pixels) return 0;
+#endif
 
-    pthread_mutex_lock(&p->mu);
+    bf_mutex_lock(&p->mu);
     if (!p->active || !p->buf[p->front_idx] || p->frame_seq == *last_seq || p->frame_w == 0 || p->frame_h == 0) {
-        pthread_mutex_unlock(&p->mu);
+        bf_mutex_unlock(&p->mu);
         return 0;
     }
     int idx = p->front_idx;
@@ -731,15 +817,15 @@ int32_t bf_player_upload_frame(
     uint32_t fh = p->frame_h;
     uint64_t seq = p->frame_seq;
     p->uploading_idx = idx;
-    pthread_mutex_unlock(&p->mu);
+    bf_mutex_unlock(&p->mu);
 
     uint64_t bytes = (uint64_t)fw * (uint64_t)fh * 4uLL;
     uint64_t ok = blood_ui_upload_external_pixels(ui_host, slot, ptr, bytes, (uint64_t)fw, (uint64_t)fh, (uint64_t)fw * 4uLL, 0uLL);
 
-    pthread_mutex_lock(&p->mu);
+    bf_mutex_lock(&p->mu);
     p->uploading_idx = -1;
-    pthread_cond_broadcast(&p->cv);
-    pthread_mutex_unlock(&p->mu);
+    bf_cond_broadcast(&p->cv);
+    bf_mutex_unlock(&p->mu);
 
     if (ok == 1uLL) {
         *last_seq = seq;
@@ -758,17 +844,17 @@ int32_t bf_player_copy_frame(
     BfPlayer *p = (BfPlayer *)(uintptr_t)handle;
     if (!p || !last_seq || !out) return 0;
 
-    pthread_mutex_lock(&p->mu);
+    bf_mutex_lock(&p->mu);
     size_t bytes = (size_t)p->frame_w * (size_t)p->frame_h * 4u;
     if (!p->active || !p->buf[p->front_idx] || p->frame_seq == *last_seq || bytes == 0 || out_cap < bytes) {
-        pthread_mutex_unlock(&p->mu);
+        bf_mutex_unlock(&p->mu);
         return 0;
     }
     memcpy(out, p->buf[p->front_idx], bytes);
     uint32_t fw = p->frame_w;
     uint32_t fh = p->frame_h;
     *last_seq = p->frame_seq;
-    pthread_mutex_unlock(&p->mu);
+    bf_mutex_unlock(&p->mu);
 
     if (out_w) *out_w = fw;
     if (out_h) *out_h = fh;
@@ -844,10 +930,10 @@ void bf_player_set_sid(uint64_t handle, int64_t sid) {
         mpv_set_property_string(p->mpv, "sid", buf);
         mpv_set_property_string(p->mpv, "sub-visibility", "yes");
     }
-    pthread_mutex_lock(&p->mu);
+    bf_mutex_lock(&p->mu);
     p->frame_pending = true;
-    pthread_cond_signal(&p->cv);
-    pthread_mutex_unlock(&p->mu);
+    bf_cond_signal(&p->cv);
+    bf_mutex_unlock(&p->mu);
 }
 
 void bf_player_add_sub(uint64_t handle, const uint8_t *url, size_t url_len) {
@@ -865,10 +951,10 @@ void bf_player_add_sub(uint64_t handle, const uint8_t *url, size_t url_len) {
     mpv_command_async(p->mpv, 0, cmd);
     mpv_set_property_string(p->mpv, "sub-visibility", "yes");
     free(sub_s);
-    pthread_mutex_lock(&p->mu);
+    bf_mutex_lock(&p->mu);
     p->frame_pending = true;
-    pthread_cond_signal(&p->cv);
-    pthread_mutex_unlock(&p->mu);
+    bf_cond_signal(&p->cv);
+    bf_mutex_unlock(&p->mu);
 }
 
 void bf_player_set_speed(uint64_t handle, double speed) {

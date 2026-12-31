@@ -96,13 +96,16 @@ pub fn AsyncHttp.pending(pool: AsyncHttp) -> u64 needs { CurlSys } {
     if pool.handle == 0 { 0 } else { CurlSys.pending_count(pool.handle) }
 }
 
-/// Config and poster disk cache helpers respecting `XDG_CONFIG_HOME` / `XDG_CACHE_HOME`
-/// (with fallback to `~/.config/bloodfin` and `~/.cache/bloodfin/posters`).
+/// Config and poster disk cache helpers respecting `XDG_CONFIG_HOME` / `XDG_CACHE_HOME`,
+/// Windows `APPDATA` / `LOCALAPPDATA`, and fallback to `~/.config/bloodfin` / `~/.cache/bloodfin/posters`.
 pub fn config_dir() -> str needs { std.sys.Env } {
     if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) && !xdg.is_empty() {
         return std.path.join(xdg, "bloodfin")
     }
-    let home = std.sys.Env.var("HOME") ?? "/home/steamos"
+    if std.sys.Env.var("APPDATA") is .Some(appdata) && !appdata.is_empty() {
+        return std.path.join(appdata, "bloodfin")
+    }
+    let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "/home/steamos"
     std.path.join(home, ".config/bloodfin")
 }
 
@@ -110,7 +113,10 @@ pub fn cache_dir() -> str needs { std.sys.Env } {
     if std.sys.Env.var("XDG_CACHE_HOME") is .Some(xdg) && !xdg.is_empty() {
         return std.path.join(xdg, "bloodfin/posters")
     }
-    let home = std.sys.Env.var("HOME") ?? "/home/steamos"
+    if std.sys.Env.var("LOCALAPPDATA") is .Some(local_app) && !local_app.is_empty() {
+        return std.path.join(local_app, "bloodfin/posters")
+    }
+    let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "/home/steamos"
     std.path.join(home, ".cache/bloodfin/posters")
 }
 

@@ -37,14 +37,29 @@ pub fn ca(rgb: u32, a: f32) -> ui.Color {
     ui.Color.from_rgb(rgb, a)
 }
 
+priv fn register_face_fallback(
+    mut sh: ui.Window,
+    face: u8,
+    primary: str,
+    fallback1: str,
+    fallback2: str,
+    weight: u8,
+) needs { ui.WindowHost } {
+    if !sh.font(face, primary, weight) {
+        if !sh.font(face, fallback1, weight) {
+            let _ = sh.font(face, fallback2, weight)
+        }
+    }
+}
+
 pub fn register_fonts(mut sh: ui.Window) needs { ui.WindowHost } {
-    let _ = sh.font(ui.FACE_REGULAR, "Adwaita Mono", 4u8)
-    let _ = sh.font(ui.FACE_MEDIUM, "Adwaita Mono", 5u8)
-    let _ = sh.font(ui.FACE_SEMIBOLD, "Adwaita Mono", 6u8)
-    let _ = sh.font(ui.FACE_BOLD, "Adwaita Mono", 7u8)
-    let _ = sh.font(ui.FACE_MONO, "Adwaita Mono", 4u8)
-    let _ = sh.font(ui.FACE_TABULAR_MONO, "Adwaita Mono", 4u8)
-    let _ = sh.font(FACE_DISPLAY, "Adwaita Sans", 7u8)
+    register_face_fallback(mut sh, ui.FACE_REGULAR, "Adwaita Mono", "Cascadia Mono", "Consolas", 4u8)
+    register_face_fallback(mut sh, ui.FACE_MEDIUM, "Adwaita Mono", "Cascadia Mono", "Consolas", 5u8)
+    register_face_fallback(mut sh, ui.FACE_SEMIBOLD, "Adwaita Mono", "Cascadia Mono", "Consolas", 6u8)
+    register_face_fallback(mut sh, ui.FACE_BOLD, "Adwaita Mono", "Cascadia Mono", "Consolas", 7u8)
+    register_face_fallback(mut sh, ui.FACE_MONO, "Adwaita Mono", "Cascadia Mono", "Consolas", 4u8)
+    register_face_fallback(mut sh, ui.FACE_TABULAR_MONO, "Adwaita Mono", "Cascadia Mono", "Consolas", 4u8)
+    register_face_fallback(mut sh, FACE_DISPLAY, "Adwaita Sans", "Segoe UI", "Arial", 7u8)
 }
 
 pub fn font_wordmark() -> ui.Font {

@@ -606,6 +606,7 @@ typedef struct WinShell {
     WINDOWPLACEMENT   saved_placement;
     DWORD             saved_style;
     HCURSOR           hcursor;
+    bool              cursor_hidden;
     uint32_t          last_mods;
     uint16_t          pending_high_surrogate;
     uint16_t          consumed_keys; // Bitmask of win_consumable_key_bit() for suppressed initial presses.
@@ -2206,7 +2207,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_SETCURSOR:
             if (LOWORD(lp) == HTCLIENT) {
-                SetCursor(s->hcursor ? s->hcursor : LoadCursorW(NULL, IDC_ARROW));
+                SetCursor(s->cursor_hidden ? NULL : (s->hcursor ? s->hcursor : LoadCursorW(NULL, IDC_ARROW)));
                 return TRUE;
             }
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
@@ -2426,6 +2427,22 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             if (GetCapture() == hwnd) ReleaseCapture();
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+
+        case WM_XBUTTONDOWN: {
+            WORD xbtn = GET_XBUTTON_WPARAM(wp);
+            int32_t key = (xbtn == XBUTTON1) ? UI_KEY_LEFT : (xbtn == XBUTTON2 ? UI_KEY_RIGHT : 0);
+            if (key != 0) {
+                (void)push_event_shell(s, (HostEvent){
+                    .kind = EV_KEY,
+                    .mods = UI_MOD_OPT,
+                    .a = key,
+                    .b = 0,
+                    .t_ns = ts,
+                });
+                return TRUE;
+            }
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+        }
 
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN:
@@ -3724,7 +3741,7 @@ uint64_t ui_win_set_cursor(uint64_t host, uint32_t cursor) {
     s->hcursor = LoadCursorW(NULL, idc);
     if (!s->headless && s->hwnd && s->hcursor != prev && s->owner_tid == GetCurrentThreadId()
         && win_cursor_in_client(s->hwnd)) {
-        SetCursor(s->hcursor);
+        SetCursor(s->cursor_hidden ? NULL : s->hcursor);
     }
     return 1uLL;
 }
@@ -4225,6 +4242,33 @@ uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
         default:                  return 0uLL;
     }
     return ui_win_set_cursor(host, win_kind);
+}
+
+uint64_t blood_ui_set_cursor_hidden(uint64_t host, uint32_t hidden) {
+    BORROW_SHELL(s, host);
+    if (!s) return 0uLL;
+    bool next = hidden != 0u;
+    s->cursor_hidden = next;
+    if (!s->headless && s->hwnd && s->owner_tid == GetCurrentThreadId()
+        && win_cursor_in_client(s->hwnd)) {
+        SetCursor(next ? NULL : (s->hcursor ? s->hcursor : LoadCursorW(NULL, IDC_ARROW)));
+    }
+    return 1uLL;
+}
+
+uint64_t blood_ui_set_maximized(uint64_t host, uint32_t maximized) {
+    BORROW_SHELL(s, host);
+    if (!s) return 0uLL;
+    if (s->headless) return 1uLL;
+    if (!s->hwnd || s->is_panel) return 0uLL;
+    ShowWindow(s->hwnd, maximized ? SW_MAXIMIZE : SW_RESTORE);
+    return 1uLL;
+}
+
+uint64_t blood_ui_is_maximized(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || s->headless || !s->hwnd || s->is_panel) return 0uLL;
+    return IsZoomed(s->hwnd) ? 1uLL : 0uLL;
 }
 
 uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {

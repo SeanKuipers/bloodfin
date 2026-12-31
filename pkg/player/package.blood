@@ -8,5 +8,11 @@ Package {
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
             libs: ["mpv", "pthread"]
         }
+        windows: Link {
+            c_sources: ["csrc/bf_player.c"]
+            include_dirs: ["csrc"]
+            c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
+            libs: ["libmpv"]
+        }
     }
 }
