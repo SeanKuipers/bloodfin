@@ -1060,6 +1060,7 @@ priv fn handle_msg(
                 }
                 .Search => {
                     s.screen = .Search
+                    cmds.focus(search_field_id())
                 }
             }
         }
@@ -1076,6 +1077,9 @@ priv fn handle_msg(
                 s.forward_screen = .Some(s.screen)
                 s.screen = s.prev_screen
                 s.needs_poster_scan = true
+                if s.screen == .Search {
+                    cmds.focus(search_field_id())
+                }
             }
         }
         .GoForward => {
@@ -1097,6 +1101,9 @@ priv fn handle_msg(
                     s.screen = next_scr
                     s.forward_screen = .None
                     s.needs_poster_scan = true
+                    if s.screen == .Search {
+                        cmds.focus(search_field_id())
+                    }
                 }
             }
         }

@@ -1,5 +1,15 @@
 namespace bloodfin
 
+pub fn search_field_id() -> ui.Id {
+    ui.key("app_stack")
+        .child("root")
+        .child("body")
+        .child("search_scroll")
+        .child("search_col")
+        .child("srch_bar")
+        .child("search_q")
+}
+
 pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
     let st_root = v.style(style_root())
     v.stack("app_stack", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
@@ -11,6 +21,11 @@ pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
             } else if s.screen == .Player {
                 draw_player_screen(s, mut v)
             } else {
+                v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true }, .SelectTab { tab: .Search })
+                v.key(.Char { ch: 'k' }, ui.Mods { ctrl: true }, .SelectTab { tab: .Search })
+                if s.screen != .Search {
+                    v.key(.Char { ch: '/' }, ui.Mods {}, .SelectTab { tab: .Search })
+                }
                 draw_topbar(s, mut v)
                 v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     match s.screen {
