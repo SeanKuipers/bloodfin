@@ -90,6 +90,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "lib.exe failed to generate libmpv.lib" }
 
           Copy-Item -Path $dllFile.FullName -Destination "$PWD\libmpv-2.dll" -Force
+          echo "$($dllFile.DirectoryName)" >> $env:GITHUB_PATH
           echo "MPV_INC=$incDir" >> $env:GITHUB_ENV
           echo "MPV_LIB=$libDir" >> $env:GITHUB_ENV
           echo "MPV_DLL=$($dllFile.FullName)" >> $env:GITHUB_ENV

@@ -2437,7 +2437,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                     .mods = UI_MOD_OPT,
                     .a = key,
                     .b = 0,
-                    .t_ns = ts,
+                    .t_ns = mono_ns(),
                 });
                 return TRUE;
             }
