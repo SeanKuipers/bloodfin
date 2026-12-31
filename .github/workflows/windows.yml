@@ -68,17 +68,25 @@ jobs:
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
           7z x $archive "-o$mpvDir" -y | Out-Null
 
-          $defFile = Get-ChildItem -Path $mpvDir -Recurse -Filter "mpv.def" | Select-Object -First 1
           $dllFile = Get-ChildItem -Path $mpvDir -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
           $incDir = (Get-ChildItem -Path $mpvDir -Recurse -Filter "client.h" | Select-Object -First 1).Directory.Parent.FullName
-          if (-not $defFile -or -not $dllFile -or -not $incDir) {
+          if (-not $dllFile -or -not $incDir) {
             Get-ChildItem -Path $mpvDir -Recurse
-            throw "Missing mpv.def, libmpv-2.dll, or include/mpv/client.h"
+            throw "Missing libmpv-2.dll or include/mpv/client.h"
           }
 
           $libDir = "$mpvDir\msvc-lib"
           New-Item -ItemType Directory -Force -Path $libDir | Out-Null
-          & lib.exe /def:$($defFile.FullName) /out:"$libDir\libmpv.lib" /machine:x64 /nologo
+          $defPath = "$libDir\mpv.def"
+          $exports = & dumpbin /exports $dllFile.FullName | ForEach-Object {
+            if ($_ -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+([A-Za-z_][A-Za-z0-9_@?$]*)') { $Matches[1] }
+          }
+          if (-not $exports -or $exports.Count -lt 10) {
+            throw "Failed to extract exports from libmpv-2.dll"
+          }
+          Write-Host "Extracted $($exports.Count) exports from libmpv-2.dll"
+          @("LIBRARY libmpv-2.dll", "EXPORTS") + $exports | Set-Content -Path $defPath -Encoding ASCII
+          & lib.exe /def:$defPath /out:"$libDir\libmpv.lib" /machine:x64 /nologo
           if ($LASTEXITCODE -ne 0) { throw "lib.exe failed to generate libmpv.lib" }
 
           Copy-Item -Path $dllFile.FullName -Destination "$PWD\libmpv-2.dll" -Force
