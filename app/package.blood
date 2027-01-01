@@ -1,5 +1,6 @@
 Package {
     name: "bloodfin"
+    version: "0.1.13"
     entry: "bloodfin.main"
     deps: [
         Dep { name: "ui", allow_ffi: true }
@@ -8,4 +9,14 @@ Package {
         Dep { name: "jellyfin", allow_ffi: true }
         Dep { name: "player", allow_ffi: true }
     ]
+    ffi: Ffi {
+        windows: Link {
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+    windows: Windows {
+        icon: "bloodfin.ico"
+        product: "Bloodfin"
+        description: "Native Jellyfin desktop client"
+    }
 }

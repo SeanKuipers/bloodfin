@@ -21,6 +21,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
@@ -53,7 +55,8 @@ if (-not (Get-Command lib.exe -ErrorAction SilentlyContinue)) {
 }
 
 # 2. Locate 7z
-$SevenZip = (Get-Command 7z -ErrorAction SilentlyContinue)?.Source
+$SevenZipCmd = Get-Command 7z -ErrorAction SilentlyContinue
+$SevenZip = if ($SevenZipCmd) { $SevenZipCmd.Source } else { $null }
 if (-not $SevenZip -and (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
     $SevenZip = "C:\Program Files\7-Zip\7z.exe"
 }
@@ -68,11 +71,16 @@ New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
 $BloodDir = Join-Path $CacheDir "blood-0.0.26"
 $BloodExe = Get-ChildItem -Path $BloodDir -Recurse -Filter "blood.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $BloodExe) {
+    Remove-Item -Recurse -Force $BloodDir -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $BloodDir | Out-Null
     $bloodZip = Join-Path $CacheDir "blood-0.0.26-windows-x86_64.zip"
-    Write-Host "Downloading Blood v0.0.26 (Windows x86_64)..."
-    Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip" -OutFile $bloodZip
-    Expand-Archive -Path $bloodZip -DestinationPath $BloodDir -Force
+    if (-not (Test-Path $bloodZip)) {
+        Write-Host "Downloading Blood v0.0.26 (Windows x86_64)..."
+        Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip" -OutFile $bloodZip
+    }
+    Write-Host "Extracting Blood v0.0.26..."
+    & $SevenZip x $bloodZip "-o$BloodDir" -y | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "7-Zip failed to extract Blood archive" }
     $BloodExe = Get-ChildItem -Path $BloodDir -Recurse -Filter "blood.exe" | Select-Object -First 1
     if (-not $BloodExe) { throw "blood.exe not found in Blood archive" }
 }

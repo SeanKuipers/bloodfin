@@ -1,6 +1,8 @@
 # Compiled binaries & scratch build artifacts
 /bloodfin
+/bloodfin.exe
 /bloodfin.new
+/dist/
 *.o
 *.a
 *.so

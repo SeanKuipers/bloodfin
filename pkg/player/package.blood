@@ -13,6 +13,7 @@ Package {
             include_dirs: ["csrc"]
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
             libs: ["libmpv"]
+            ld_flags: ["-Wl,/DELAYLOAD:libmpv-2.dll"]
         }
     }
 }
